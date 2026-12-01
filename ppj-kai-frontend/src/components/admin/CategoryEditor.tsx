@@ -4,6 +4,7 @@ import api from '../../lib/api';
 import { showToast } from '../../lib/toast';
 import { getApiErrorMessage } from '../../lib/utils';
 import type { KategoriTemuan } from './types';
+import { CATEGORY_LEVEL_OPTIONS, categoryClass, categoryLevel } from '@/lib/categoryLevel';
 
 interface Props {
   editingKategori: KategoriTemuan | null;
@@ -55,19 +56,24 @@ export default function CategoryEditor({ editingKategori, setShowKategoriModal, 
               {/* Color */}
               <div>
                 <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest block mb-1.5">Tingkat Kategori</label>
-                <div className="flex gap-3">
-                  <button
-                    onClick={() => setKategoriForm(f => ({ ...f, color: 'error' }))}
-                    className={`flex-1 py-3 rounded-xl border-2 text-sm font-bold flex items-center justify-center gap-2 transition-all ${kategoriForm.color === 'error' ? 'border-rose-500 bg-rose-50 text-rose-700 shadow-md' : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50'}`}
-                  >
-                    <div className="w-4 h-4 rounded-full bg-rose-500"></div> Darurat (Merah)
-                  </button>
-                  <button
-                    onClick={() => setKategoriForm(f => ({ ...f, color: 'primary' }))}
-                    className={`flex-1 py-3 rounded-xl border-2 text-sm font-bold flex items-center justify-center gap-2 transition-all ${kategoriForm.color === 'primary' ? 'border-blue-500 bg-blue-50 text-blue-700 shadow-md' : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50'}`}
-                  >
-                    <div className="w-4 h-4 rounded-full bg-blue-500"></div> Ringan (Biru)
-                  </button>
+                <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Tingkat kategori">
+                  {CATEGORY_LEVEL_OPTIONS.map(option => {
+                    const cls = categoryClass(option.color);
+                    const picked = categoryLevel(kategoriForm.color) === categoryLevel(option.color);
+                    return (
+                      <button
+                        key={option.color}
+                        type="button"
+                        role="radio"
+                        aria-checked={picked}
+                        onClick={() => setKategoriForm(f => ({ ...f, color: option.color }))}
+                        className={`py-2.5 px-2 rounded-xl border-2 text-sm font-bold flex flex-col items-center justify-center gap-1 transition-all ${picked ? `${cls.picked} shadow-md` : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50'}`}
+                      >
+                        <span className="flex items-center gap-2"><span className={`w-3.5 h-3.5 rounded-full ${cls.dot}`}></span>{option.label}</span>
+                        <span className="text-[10px] font-medium opacity-80 text-center leading-tight">{option.hint}</span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
               {/* Icon Picker */}

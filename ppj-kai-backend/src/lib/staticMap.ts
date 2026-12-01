@@ -22,7 +22,7 @@ const TILE = 256;
 const MAX_ZOOM = 17;
 
 export type LatLng = [number, number];
-export interface MapMarker { lat: number; lng: number; label: string; color: string }
+export interface MapMarker { lat: number; lng: number; label: string; color: string; textColor?: string }
 export interface StaticMapResult { dataUrl: string; tilesLoaded: number; tilesTotal: number }
 export interface MapView { zoom: number; left: number; top: number }
 
@@ -177,7 +177,7 @@ export async function renderStaticMap(
       placed.push([x, y]);
       const isEndpoint = marker.label === 'A' || marker.label === 'B';
       const fill = marker.label === 'A' ? '#ffffff' : marker.color;
-      const text = marker.label === 'A' ? routeColor : '#ffffff';
+      const text = marker.label === 'A' ? routeColor : marker.textColor ?? '#ffffff';
       drawPin(ctx, x, y, isEndpoint ? 10 : 9.5, fill, marker.label === 'A' ? routeColor : '#ffffff', marker.label, text);
     }
 

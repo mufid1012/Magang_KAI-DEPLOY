@@ -7,6 +7,7 @@ import { showToast } from '../../lib/toast';
 import { getApiErrorMessage } from '../../lib/utils';
 import LoginPhotoSettings from './LoginPhotoSettings';
 import type { KategoriTemuan,Stats } from './types';
+import { categoryClass } from '@/lib/categoryLevel';
 
 interface Props {
   isAdmin: boolean;
@@ -151,9 +152,7 @@ export default function AdminSettings({ isAdmin, handleAlertSoundChange, savingA
                             dragOverKategoriId === k.id && dragKategoriId !== k.id ? 'ring-2 ring-primary ring-offset-1' : ''
                           } ${
                             k.isActive
-                              ? k.color === 'error'
-                                ? 'bg-rose-50/50 border-rose-200 hover:shadow-sm'
-                                : 'bg-blue-50/50 border-blue-200 hover:shadow-sm'
+                              ? `${categoryClass(k.color).card} hover:shadow-sm`
                               : 'bg-slate-50 border-slate-200 opacity-60'
                           }`}
                         >
@@ -162,7 +161,7 @@ export default function AdminSettings({ isAdmin, handleAlertSoundChange, savingA
                               <span className="material-symbols-outlined text-[18px] text-slate-300 shrink-0 -ml-1" title="Seret untuk mengurutkan">drag_indicator</span>
                             )}
                             <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                              k.color === 'error' ? 'bg-rose-100 text-rose-600' : 'bg-blue-100 text-blue-600'
+                              categoryClass(k.color).icon
                             }`}>
                               <span className="material-symbols-outlined text-[22px]">{k.icon}</span>
                             </div>

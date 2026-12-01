@@ -68,7 +68,13 @@ test('MySQL telemetry: replay, quality, freshness, scopes, stop races, cascade a
       for(const user of [stranger,kupt,other,outsideQc])await json(await request(`/tracking/${tracking.id}/telemetry`,user),404);
       await json(await request(`/tracking/${legacy.id}/telemetry`,kupt));
       for(const path of ['/admin/live-positions',`/tracking/${tracking.id}/telemetry`])await json(await request(path,guest),403);
-      const foreign=await json(await request('/admin/live-positions',stranger));assert.equal(foreign.data.length,0);
+      // Live: every super admin monitors all active PPJ with their manager; KUPT and QC stay scoped.
+      type Live={petugasNipp:string;manager:{role:string}|null};
+      const liveNipps=async(user:typeof ppj)=>new Set(((await json(await request('/admin/live-positions',user))).data as Live[]).map(p=>p.petugasNipp));
+      const allLive=(await json(await request('/admin/live-positions',stranger))).data as Live[];
+      assert.ok(allLive.some(p=>p.petugasNipp===ppj.nipp));assert.equal(allLive.find(p=>p.petugasNipp===other.nipp)?.manager?.role,'kupt');
+      const kuptLive=await liveNipps(kupt);assert.ok(kuptLive.has(other.nipp));assert.ok(!kuptLive.has(ppj.nipp));
+      const outsideLive=await liveNipps(outsideQc);assert.ok(!outsideLive.has(ppj.nipp)&&!outsideLive.has(other.nipp));
       await json(await request(`/tracking/update/${tracking.id}`,other,{samples:[]}),409);
       await json(await request(`/tracking/${tracking.id}/telemetry?cursor=NaN`),400);
       const old=await json(await request(`/tracking/${legacy.id}/telemetry`,kupt));assert.equal(old.summary.speedKmh,null);assert.equal(old.summary.averageKmh,null);

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildInspectionReport, distanceAlongRouteKm, reportRoute, routeLengthKm, scheduleGap, summarySentence, type ReportInput } from './inspectionReport';
+import { buildInspectionReport, findingTone, pngSize, printableText, REPORT_COLORS, distanceAlongRouteKm, reportRoute, routeLengthKm, scheduleGap, summarySentence, type ReportInput } from './inspectionReport';
 import { planMapView, worldPixel, type LatLng } from './staticMap';
 
 const route: LatLng[] = [[-6.9147, 107.6098], [-6.918, 107.62], [-6.921, 107.635], [-6.925, 107.65]];
@@ -106,4 +106,50 @@ test('tanda tangan online tampil di blok pengesahan; tanpa tanda tangan tetap ru
   assert.equal(signed.split(png).length - 1, 2);
   const unsigned = JSON.stringify(buildInspectionReport(input()));
   assert.ok(!unsigned.includes('data:image/png'));
+});
+
+test('temuan darurat berwarna merah, temuan biasa kuning', () => {
+  assert.equal(findingTone(true).fill, REPORT_COLORS.danger);
+  assert.equal(findingTone(false).fill, REPORT_COLORS.warn);
+  const json = JSON.stringify(buildInspectionReport(input()));
+  assert.ok(json.includes(REPORT_COLORS.warnSoft) && json.includes(REPORT_COLORS.dangerSoft));
+});
+
+test('tingkat temuan: darurat merah, hati-hati kuning, normal hijau', () => {
+  assert.equal(findingTone('darurat').fill, REPORT_COLORS.danger);
+  assert.equal(findingTone('waspada').fill, REPORT_COLORS.warn);
+  assert.equal(findingTone('normal').fill, REPORT_COLORS.ok);
+  const base = input();
+  const findings = [
+    { ...base.findings[0]!, no: 1, emergency: false, level: 'normal' as const, label: 'Baut kendor' },
+    { ...base.findings[0]!, no: 2, emergency: false, level: 'waspada' as const, label: 'Bantalan retak' },
+    { ...base.findings[1]!, no: 3, emergency: true, level: 'darurat' as const, foto: null },
+  ];
+  const json = JSON.stringify(buildInspectionReport(input({ findings })));
+  for (const tint of [REPORT_COLORS.okSoft, REPORT_COLORS.warnSoft, REPORT_COLORS.dangerSoft]) assert.ok(json.includes(tint));
+  // Rekap diurutkan dari yang paling berat.
+  assert.ok(json.indexOf('"Rel patah"') < json.indexOf('"Bantalan retak"') && json.indexOf('"Bantalan retak"') < json.indexOf('"Baut kendor"'));
+});
+
+test('tanda panah jalur diganti karakter yang dapat dicetak Helvetica', () => {
+  assert.equal(printableText('Sta. Jenar → Sta. Wojo'), 'Sta. Jenar – Sta. Wojo');
+  const json = JSON.stringify(buildInspectionReport(input({ jalur: 'Sta. A → Sta. B' })));
+  assert.ok(!json.includes('→') && json.includes('Sta. A – Sta. B'));
+});
+
+test('ukuran PNG dibaca dari header untuk menata tanda tangan di atas garis', () => {
+  const header = Buffer.alloc(24);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(header, 0);
+  header.writeUInt32BE(13, 8); header.write('IHDR', 12, 'ascii');
+  header.writeUInt32BE(300, 16); header.writeUInt32BE(100, 20);
+  assert.deepEqual(pngSize(`data:image/png;base64,${header.toString('base64')}`), { width: 300, height: 100 });
+  assert.equal(pngSize('data:image/png;base64,iVBORw0KGgo='), null);
+});
+
+test('kotak tanda tangan petugas dan penyetuju sama tinggi walau hanya satu yang bertanda tangan', () => {
+  const png = 'data:image/png;base64,iVBORw0KGgo=';
+  const doc = buildInspectionReport(input({ tracking: { ...input().tracking!, approved: true, approvedAt: new Date('2026-11-14T03:00:00Z'), approver: { nama: 'Admin', nipp: '1' }, ttdPetugas: png, ttdApprover: null } }));
+  const boxes = [...JSON.stringify(doc).matchAll(/"heights":\[(\d+)\]/g)].map(m => m[1]);
+  assert.equal(boxes.length, 2);
+  assert.equal(boxes[0], boxes[1]);
 });

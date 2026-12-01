@@ -2,6 +2,9 @@
 import { petugasColor } from '../../../../shared/display';
 
 import type { LivePosition } from '../admin/types';
+import { managerLabel } from '../admin/types';
+
+const escapeHtml = (text: string) => text.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 import LiveSpeedList from '../admin/LiveSpeedList';
 import CollapsiblePanel from './CollapsiblePanel';
 import { TELEMETRY, REVIEW_LABEL } from '../../../../shared/telemetry';
@@ -92,7 +95,11 @@ export default function AdminMap({ emergencies, tasks, onEmergencyClick, livePos
     liveLayerRef.current = L.layerGroup().addTo(mapRef.current);
     setMapReady(true);
     return () => {
-      mapRef.current?.remove();
+      // Leaflet 1.9 finishes a zoom animation on an uncancellable 250 ms timer that crashes
+      // after remove(); switching menus mid-fitBounds hit it, so wait for the animation first.
+      const map = mapRef.current;
+      if (map && (map as unknown as { _animatingZoom?: boolean })._animatingZoom) setTimeout(() => map.remove(), 300);
+      else map?.remove();
       mapRef.current = null;
       setMapReady(false);
     };
@@ -231,6 +238,7 @@ export default function AdminMap({ emergencies, tasks, onEmergencyClick, livePos
             <span>${fresh && pos.speedKmh !== null ? pos.speedKmh.toFixed(1) : "—"} km/jam · ${pos.quality}</span><br>
             <span>${pos.isTest ? "Data uji" : pos.reviewCount > 0 ? REVIEW_LABEL : ""}</span><br>
             <span style="font-size:10px;color:#64748b">${pos.jalur}</span>${lostSince}<br>
+            ${pos.manager !== undefined ? `<span style="font-size:10px;color:#475569">Dikelola: ${escapeHtml(managerLabel(pos.manager))}</span><br>` : ''}
             <span style="font-size:9px;color:#94a3b8">🕐 ${pos.positionCapturedAt ? new Date(pos.positionCapturedAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : 'waktu tidak tersedia'}</span>
           </div>`; },
           { direction: 'top', offset: [0, -24] }

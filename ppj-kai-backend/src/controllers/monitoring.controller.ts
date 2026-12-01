@@ -97,11 +97,13 @@ export const getAllPetugas = async (req: AuthRequest, res: Response) => {
         orderBy: { nama: 'asc' },
       });
     } else {
-      // Admin / KUPT: scoped by managerId
+      // KUPT: own managed PPJ. Super admin: every PPJ, each labelled with its manager
+      // (only own-managed rows are writable; managedByMe tells the UI which).
       petugas = await prisma.user.findMany({
-        where: { role: 'ppj', managerId: userId },
+        where: role === 'admin' ? { role: 'ppj' } : { role: 'ppj', managerId: userId },
         select: {
-          id: true, nipp: true, nama: true, foto: true, isActive: true,
+          id: true, nipp: true, nama: true, foto: true, isActive: true, managerId: true,
+          manager: { select: { id: true, nama: true, role: true } },
           tugasPpj: {
             where: { status: { in: ['pending', 'in_progress'] } },
             select: { id: true, jalur: true, status: true },
@@ -111,7 +113,8 @@ export const getAllPetugas = async (req: AuthRequest, res: Response) => {
       });
     }
 
-    return res.json({ success: true, data: petugas });
+    const data = petugas.map(p => ({ ...p, managedByMe: 'managerId' in p && p.managerId === userId }));
+    return res.json({ success: true, data });
   } catch (error) {
     console.error('Get petugas error:', error);
     return res.status(500).json({ success: false, message: 'Internal server error' });
@@ -291,9 +294,10 @@ export const getLivePositions = async (req: AuthRequest, res: Response) => {
     const role = req.user!.role;
     const stations = role === 'qc' ? await getStationsForUser(userId, role) : null;
 
+    // Super admin monitors every active PPJ, including those managed by a KUPT.
     const tugasFilter = role === 'qc'
       ? buildStationFilter(stations)
-      : { user: { managerId: userId } };
+      : role === 'admin' ? {} : { user: { managerId: userId } };
 
     // Posisi live hanya berasal dari sesi tracking dan tugas yang masih aktif.
     const activeTrackings = await prisma.tracking.findMany({
@@ -316,7 +320,7 @@ export const getLivePositions = async (req: AuthRequest, res: Response) => {
           select: {
             id: true,
             jalur: true,
-            user: { select: { nama: true, nipp: true } },
+            user: { select: { nama: true, nipp: true, manager: { select: { nama: true, role: true } } } },
           },
         },
       },
@@ -326,6 +330,7 @@ export const getLivePositions = async (req: AuthRequest, res: Response) => {
       .map(t => ({
         petugasNama: t.tugas.user.nama,
         petugasNipp: t.tugas.user.nipp,
+        manager: t.tugas.user.manager ?? null,
         tugasId: t.tugas.id,
         jalur: t.tugas.jalur,
         latitude: t.endLat ?? t.startLat!,

@@ -8,6 +8,7 @@ import { useCallback,useEffect,useMemo,useState } from 'react';
 import LiveStatusBadge from '../../components/map/LiveStatusBadge';
 import CollapsiblePanel from '../../components/map/CollapsiblePanel';
 import WarningReportPanel from '../../components/qc/WarningReportPanel';
+import QcReportHistory from '../../components/qc/QcReportHistory';
 import { useLivePositions } from '../../hooks/useLivePositions';
 import api from '../../lib/api';
 import { STATIONS } from '../../lib/stations';
@@ -34,6 +35,9 @@ interface Tugas {
     endTime: string;
     durasi: number;
     status: string;
+    approvalStatus?: string;
+    rejectionReason?: string | null;
+    forcedStopAt?: string | null;
     laporan: Emergency[];
   }[];
 }
@@ -71,12 +75,14 @@ const STATUS_LABEL: Record<string, string> = {
   in_progress: 'Berlangsung',
   need_approval: 'Butuh Approval',
   completed: 'Selesai',
+  rejected: 'Ditolak',
 };
 const STATUS_COLOR: Record<string, string> = {
   pending: 'bg-amber-50 text-amber-700 border-amber-200',
   in_progress: 'bg-blue-50 text-blue-700 border-blue-200',
   need_approval: 'bg-amber-100 text-amber-800 border-amber-300',
   completed: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  rejected: 'bg-rose-50 text-rose-700 border-rose-200',
 };
 
 const DEFAULT_JENIS_LABEL: Record<string, string> = {
@@ -86,6 +92,8 @@ const DEFAULT_JENIS_LABEL: Record<string, string> = {
   lainnya: 'Lainnya',
   [KENDALA_PPJ_KEY]: KENDALA_PPJ_LABEL,
 };
+
+type QcMenu = 'live' | 'tugas' | 'riwayat';
 
 // ─── Component ──────────────────────────────────────────────────────────────
 
@@ -100,7 +108,8 @@ export default function QCPage() {
   const [stats, setStats] = useState<Stats | null>(null);
   const [tugas, setTugas] = useState<Tugas[]>([]);
   const [emergencies, setEmergencies] = useState<Emergency[]>([]);
-  const { positions: livePositions, error: liveError, lastUpdatedAt: liveUpdatedAt } = useLivePositions(!!user);
+  const [activeMenu, setActiveMenu] = useState<QcMenu>('live');
+  const { positions: livePositions, error: liveError, lastUpdatedAt: liveUpdatedAt } = useLivePositions(!!user && activeMenu === 'live');
   const [telemetryId, setTelemetryId] = useState<number | null>(null);
   const [selectedJalur, setSelectedJalur] = useState<string>('__all__');
   const [selectedEmergency, setSelectedEmergency] = useState<Emergency | null>(null);
@@ -271,6 +280,38 @@ export default function QCPage() {
     );
   }
 
+  const navButton = (key: QcMenu, icon: string, label: string, title: string) => (
+    <button
+      key={key}
+      onClick={() => setActiveMenu(key)}
+      aria-current={activeMenu === key ? 'page' : undefined}
+      className={`w-16 h-12 md:w-14 md:h-14 rounded-2xl flex flex-col items-center justify-center gap-0.5 transition-all duration-200 ${
+        activeMenu === key
+          ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-600/25'
+          : 'bg-transparent text-slate-500 hover:bg-slate-100 hover:text-slate-700'
+      }`}
+      title={title}
+    >
+      <span className="material-symbols-outlined text-[20px] md:text-[22px]">{icon}</span>
+      <span className="text-[9px] font-bold uppercase tracking-wider leading-none">{label}</span>
+    </button>
+  );
+
+  const wilayahSelect = (
+    <select
+      value={selectedJalur}
+      onChange={e => setSelectedJalur(e.target.value)}
+      aria-label="Filter wilayah"
+      className="border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-800 bg-white focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none font-medium shadow-sm cursor-pointer"
+    >
+      <option value="__all__">Semua Jalur ({tugas.length} tugas)</option>
+      {wilayahList.map(w => {
+        const count = tugas.filter(t => w.stations.some(s => t.jalur.includes(s))).length;
+        return <option key={w.kode} value={w.kode}>{w.label} ({count} tugas)</option>;
+      })}
+    </select>
+  );
+
   return (
     <div className="h-screen flex flex-col bg-[#F8FAFC] font-sans overflow-hidden">
       {/* ── Header ──────────────────────────────────────────────────────── */}
@@ -305,154 +346,167 @@ export default function QCPage() {
 
       <WarningReportPanel open={showWarnings} onClose={closeWarnings} />
 
-      {/* ── Main Map Area ───────────────────────────────────────────────── */}
-      <main className="flex-1 overflow-hidden relative isolate">
-        {/* Full-screen Map */}
-        <AdminMap
-          emergencies={mapEmergencies}
-          tasks={mapTasks}
-          livePositions={filteredLivePositions} monitoringError={liveError}
-          maxBounds={maxBounds}
-          onEmergencyClick={handleMapEmergencyClick}
-        />
+      <div className="flex flex-col-reverse md:flex-row flex-1 overflow-hidden relative pb-[60px] md:pb-0">
+        {/* ── Bottom / Vertical Sidebar Nav (same pattern as Super Admin) ── */}
+        <nav className="fixed md:static bottom-0 left-0 right-0 h-[60px] md:h-auto md:w-[72px] bg-white border-t md:border-t-0 md:border-r border-slate-200 flex flex-row md:flex-col items-center justify-center md:justify-start py-2 md:py-4 px-1 md:px-0 gap-2 shrink-0 z-40">
+          {navButton('live', 'map', 'Live', 'Live View')}
+          {navButton('tugas', 'assignment', 'Tugas', 'Daftar Tugas')}
+          {navButton('riwayat', 'history', 'Riwayat', 'Riwayat Laporan')}
+        </nav>
 
-        {/* ── Overlay: Jalur Dropdown + Stats ───────────────────────────── */}
-        <div className="absolute top-4 left-4 z-[1000] flex flex-col gap-3 max-w-[340px]">
-          {/* Dropdown Jalur */}
-          <div className="bg-white/95 backdrop-blur-md rounded-xl shadow-lg border border-slate-200 p-3">
-            <label className="text-[9px] font-bold text-slate-500 uppercase tracking-widest block mb-1.5 flex items-center gap-1">
-              <span className="material-symbols-outlined text-indigo-600 text-[14px]">route</span>
-              Filter Jalur
-            </label>
-            <select
-              value={selectedJalur}
-              onChange={e => setSelectedJalur(e.target.value)}
-              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-800 bg-white focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none font-medium shadow-sm cursor-pointer"
-            >
-              <option value="__all__">Semua Jalur ({tugas.length} tugas)</option>
-              {wilayahList.map(w => {
-                const count = tugas.filter(t => w.stations.some(s => t.jalur.includes(s))).length;
-                return (
-                  <option key={w.kode} value={w.kode}>
-                    {w.label} ({count} tugas)
-                  </option>
-                );
-              })}
-            </select>
+        {/* ── LIVE VIEW ──────────────────────────────────────────────────── */}
+        {activeMenu === 'live' && (
+          <main className="flex-1 overflow-hidden relative isolate m-3 md:m-4 bg-white rounded-xl border border-slate-200 shadow-sm">
+            <AdminMap
+              emergencies={mapEmergencies}
+              tasks={mapTasks}
+              livePositions={filteredLivePositions} monitoringError={liveError}
+              maxBounds={maxBounds}
+              onEmergencyClick={handleMapEmergencyClick}
+            />
 
-            {/* Quick Stats under dropdown */}
-            <div className="flex items-center gap-2 mt-2.5 flex-wrap">
-              <div className="flex items-center gap-1 bg-blue-50 border border-blue-100 rounded-md px-2 py-1">
-                <div className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-pulse"></div>
-                <span className="text-[10px] font-bold text-blue-700">{filteredStats.aktif} Aktif</span>
-              </div>
-              <div className="flex items-center gap-1 bg-amber-50 border border-amber-100 rounded-md px-2 py-1">
-                <div className="w-1.5 h-1.5 rounded-full bg-amber-500"></div>
-                <span className="text-[10px] font-bold text-amber-700">{filteredStats.pending} Pending</span>
-              </div>
-              <div className="flex items-center gap-1 bg-emerald-50 border border-emerald-100 rounded-md px-2 py-1">
-                <div className="w-1.5 h-1.5 rounded-full bg-emerald-500"></div>
-                <span className="text-[10px] font-bold text-emerald-700">{filteredStats.selesai} Selesai</span>
-              </div>
-              {filteredStats.darurat > 0 && (
-                <div className="flex items-center gap-1 bg-rose-50 border border-rose-100 rounded-md px-2 py-1">
-                  <span className="text-rose-500 text-[10px]">⚠</span>
-                  <span className="text-[10px] font-bold text-rose-700">{filteredStats.darurat} Insiden</span>
+            {/* Filter Jalur + Stats */}
+            <div className="absolute top-4 left-4 z-[1000] flex flex-col gap-3 max-w-[340px]">
+              <div className="bg-white/95 backdrop-blur-md rounded-xl shadow-lg border border-slate-200 p-3 flex flex-col">
+                <label className="text-[9px] font-bold text-slate-500 uppercase tracking-widest mb-1.5 flex items-center gap-1">
+                  <span className="material-symbols-outlined text-indigo-600 text-[14px]">route</span>
+                  Filter Jalur
+                </label>
+                {wilayahSelect}
+                <div className="flex items-center gap-2 mt-2.5 flex-wrap">
+                  <div className="flex items-center gap-1 bg-blue-50 border border-blue-100 rounded-md px-2 py-1">
+                    <div className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-pulse"></div>
+                    <span className="text-[10px] font-bold text-blue-700">{filteredStats.aktif} Aktif</span>
+                  </div>
+                  <div className="flex items-center gap-1 bg-amber-50 border border-amber-100 rounded-md px-2 py-1">
+                    <div className="w-1.5 h-1.5 rounded-full bg-amber-500"></div>
+                    <span className="text-[10px] font-bold text-amber-700">{filteredStats.pending} Pending</span>
+                  </div>
+                  <div className="flex items-center gap-1 bg-emerald-50 border border-emerald-100 rounded-md px-2 py-1">
+                    <div className="w-1.5 h-1.5 rounded-full bg-emerald-500"></div>
+                    <span className="text-[10px] font-bold text-emerald-700">{filteredStats.selesai} Selesai</span>
+                  </div>
+                  {filteredStats.darurat > 0 && (
+                    <div className="flex items-center gap-1 bg-rose-50 border border-rose-100 rounded-md px-2 py-1">
+                      <span className="text-rose-500 text-[10px]">⚠</span>
+                      <span className="text-[10px] font-bold text-rose-700">{filteredStats.darurat} Insiden</span>
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
-          </div>
-
-          {/* Task List Panel (collapsible) */}
-          {filteredTugas.length > 0 && (
-            <div className="bg-white/95 backdrop-blur-md rounded-xl shadow-lg border border-slate-200 overflow-hidden max-h-[calc(100vh-260px)]">
-              <div className="px-3 py-2 border-b border-slate-100 bg-slate-50/80">
-                <p className="text-[9px] font-bold text-slate-500 uppercase tracking-widest flex items-center gap-1">
-                  <span className="material-symbols-outlined text-[14px] text-slate-400">assignment</span>
-                  Daftar Tugas ({filteredTugas.length})
-                </p>
               </div>
-              <div className="overflow-y-auto max-h-[300px] divide-y divide-slate-100">
-                {filteredTugas.map(t => (
-                  <div key={t.id} className="px-3 py-2.5 hover:bg-slate-50 transition-colors">
-                    <div className="flex justify-between items-start gap-2 mb-1">
-                      <p className="font-bold text-slate-800 text-xs leading-snug truncate flex-1">{t.jalur}</p>
-                      {t.tracking?.[0]?.id && <button className="underline text-xs" onClick={() => setTelemetryId(t.tracking![0].id)}>Kecepatan</button>}
-                      <span className={`px-1.5 py-0.5 rounded text-[8px] font-bold uppercase tracking-wider border shrink-0 ${STATUS_COLOR[t.status]}`}>
-                        {STATUS_LABEL[t.status]}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <div
-                        className="w-4 h-4 rounded-full flex items-center justify-center text-white text-[6px] font-bold shrink-0"
-                        style={{ background: petugasColor(t.user?.nipp || '') }}
-                      >
-                        {t.user?.nama?.substring(0, 2).toUpperCase()}
-                      </div>
-                      <span className="text-[10px] text-slate-600 font-medium truncate">{t.user?.nama}</span>
-                      <span className="text-[10px] text-slate-400 font-medium ml-auto shrink-0">
-                        {new Date(t.tanggal).toLocaleDateString('id-ID', { day: 'numeric', month: 'short' })}
-                      </span>
-                    </div>
+            </div>
+
+            <div className="absolute top-4 right-4 z-[1000]">
+              <LiveStatusBadge lastUpdatedAt={liveUpdatedAt} error={liveError} />
+            </div>
+
+            <CollapsiblePanel title="Legenda Visual" icon="legend_toggle" className="absolute bottom-4 left-4 z-[1000]">
+            <div className="bg-white/95 backdrop-blur-md rounded-xl p-3 pr-9 shadow-md border border-slate-200">
+              <p className="text-slate-500 uppercase font-bold text-[9px] tracking-widest mb-2">Legenda Visual</p>
+              <div className="flex flex-col gap-2">
+                {[
+                  ['#94a3b8', 'Tugas Pending'],
+                  ['#005bac', 'Tugas Aktif'],
+                  ['#22c55e', 'Selesai'],
+                ].map(([c, l]) => (
+                  <div key={l} className="flex items-center gap-2">
+                    <div className="w-3 h-3 rounded-sm shadow-sm" style={{ background: c }} />
+                    <span className="text-slate-700 text-[11px] font-semibold">{l}</span>
+                  </div>
+                ))}
+                <div className="flex items-center gap-2 mt-1 pt-2 border-t border-slate-100">
+                  <span className="text-rose-500 font-bold text-[14px] leading-none w-3 text-center">⚠</span>
+                  <span className="text-slate-700 text-[11px] font-semibold">Laporan Darurat</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <div className="w-3 h-3 rounded-full bg-indigo-500 shadow-sm relative">
+                    <div className="absolute inset-0 rounded-full bg-indigo-400 animate-ping opacity-40"></div>
+                  </div>
+                  <span className="text-slate-700 text-[11px] font-semibold">Posisi Petugas (Live)</span>
+                </div>
+              </div>
+            </div>
+            </CollapsiblePanel>
+
+            <div className="absolute bottom-4 right-4 bg-white/95 backdrop-blur-md rounded-xl shadow-md border border-slate-200 z-[1000]">
+              <div className="flex items-center divide-x divide-slate-100">
+                {[
+                  { icon: 'group', value: stats?.totalPetugas ?? '-', label: 'Petugas', color: 'text-blue-600' },
+                  { icon: 'task_alt', value: stats?.tugasAktif ?? '-', label: 'Aktif', color: 'text-amber-600' },
+                  { icon: 'check_circle', value: stats?.tugasSelesai ?? '-', label: 'Selesai', color: 'text-emerald-600' },
+                  { icon: 'emergency', value: stats?.laporanDarurat ?? '-', label: 'Darurat', color: 'text-rose-600' },
+                ].map(s => (
+                  <div key={s.label} className="flex flex-col items-center px-4 py-2.5">
+                    <span className={`material-symbols-outlined text-[16px] ${s.color} mb-0.5`}>{s.icon}</span>
+                    <p className="font-extrabold text-slate-800 text-sm leading-none">{s.value}</p>
+                    <p className="text-[8px] text-slate-500 uppercase tracking-widest font-bold mt-0.5">{s.label}</p>
                   </div>
                 ))}
               </div>
             </div>
-          )}
-        </div>
+          </main>
+        )}
 
-        {/* ── Overlay: Live Sync Indicator ───────────────────────────────── */}
-        <div className="absolute top-4 right-4 z-[1000]">
-          <LiveStatusBadge lastUpdatedAt={liveUpdatedAt} error={liveError} />
-        </div>
-
-        {/* ── Overlay: Map Legend ────────────────────────────────────────── */}
-        <CollapsiblePanel title="Legenda Visual" icon="legend_toggle" className="absolute bottom-4 left-4 z-[1000]">
-        <div className="bg-white/95 backdrop-blur-md rounded-xl p-3 pr-9 shadow-md border border-slate-200">
-          <p className="text-slate-500 uppercase font-bold text-[9px] tracking-widest mb-2">Legenda Visual</p>
-          <div className="flex flex-col gap-2">
-            {[
-              ['#94a3b8', 'Tugas Pending'],
-              ['#005bac', 'Tugas Aktif'],
-              ['#22c55e', 'Selesai'],
-            ].map(([c, l]) => (
-              <div key={l} className="flex items-center gap-2">
-                <div className="w-3 h-3 rounded-sm shadow-sm" style={{ background: c }} />
-                <span className="text-slate-700 text-[11px] font-semibold">{l}</span>
+        {/* ── TUGAS VIEW ─────────────────────────────────────────────────── */}
+        {activeMenu === 'tugas' && (
+          <main className="flex-1 overflow-y-auto m-3 md:m-4 bg-white rounded-xl border border-slate-200 shadow-sm">
+            <div className="p-4 md:p-6">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
+                <div>
+                  <h2 className="text-lg font-extrabold text-slate-800 mb-1 tracking-tight">Daftar Tugas</h2>
+                  <p className="text-sm text-slate-500">
+                    {filteredTugas.length} tugas · {filteredStats.aktif} aktif · {filteredStats.pending} pending · {filteredStats.selesai} selesai
+                  </p>
+                </div>
+                {wilayahSelect}
               </div>
-            ))}
-            <div className="flex items-center gap-2 mt-1 pt-2 border-t border-slate-100">
-              <span className="text-rose-500 font-bold text-[14px] leading-none w-3 text-center">⚠</span>
-              <span className="text-slate-700 text-[11px] font-semibold">Laporan Darurat</span>
+              {filteredTugas.length === 0 ? (
+                <div className="flex flex-col items-center justify-center py-16 text-center">
+                  <span className="material-symbols-outlined text-slate-200 text-6xl mb-4">assignment</span>
+                  <p className="text-slate-500 font-medium">Belum ada tugas pada jalur ini.</p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
+                  {filteredTugas.map(t => (
+                    <div key={t.id} className="bg-slate-50 rounded-xl p-4 border border-slate-200 flex flex-col gap-2">
+                      <div className="flex justify-between items-start gap-2">
+                        <p className="font-bold text-slate-800 text-sm leading-snug flex-1">{t.jalur}</p>
+                        <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider border shrink-0 ${STATUS_COLOR[t.status] ?? 'bg-slate-50 text-slate-600 border-slate-200'}`}>
+                          {STATUS_LABEL[t.status] ?? t.status}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <div
+                          className="w-6 h-6 rounded-full flex items-center justify-center text-white text-[8px] font-bold shrink-0"
+                          style={{ background: petugasColor(t.user?.nipp || '') }}
+                        >
+                          {t.user?.nama?.substring(0, 2).toUpperCase()}
+                        </div>
+                        <span className="text-xs text-slate-600 font-medium truncate">{t.user?.nama} · {t.user?.nipp}</span>
+                      </div>
+                      <div className="flex items-center justify-between text-xs text-slate-500 font-medium">
+                        <span>{new Date(t.tanggal).toLocaleDateString('id-ID', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}</span>
+                        {t.tracking?.[0]?.id && (
+                          <button className="flex items-center gap-1 text-indigo-700 font-semibold hover:underline" onClick={() => setTelemetryId(t.tracking![0].id)}>
+                            <span className="material-symbols-outlined text-[16px]">speed</span>Kecepatan
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
-            <div className="flex items-center gap-2">
-              <div className="w-3 h-3 rounded-full bg-indigo-500 shadow-sm relative">
-                <div className="absolute inset-0 rounded-full bg-indigo-400 animate-ping opacity-40"></div>
-              </div>
-              <span className="text-slate-700 text-[11px] font-semibold">Posisi Petugas (Live)</span>
-            </div>
-          </div>
-        </div>
-        </CollapsiblePanel>
+          </main>
+        )}
 
-        {/* ── Overlay: Global KPI (bottom-right) ────────────────────────── */}
-        <div className="absolute bottom-4 right-4 bg-white/95 backdrop-blur-md rounded-xl shadow-md border border-slate-200 z-[1000]">
-          <div className="flex items-center divide-x divide-slate-100">
-            {[
-              { icon: 'group', value: stats?.totalPetugas ?? '-', label: 'Petugas', color: 'text-blue-600' },
-              { icon: 'task_alt', value: stats?.tugasAktif ?? '-', label: 'Aktif', color: 'text-amber-600' },
-              { icon: 'check_circle', value: stats?.tugasSelesai ?? '-', label: 'Selesai', color: 'text-emerald-600' },
-              { icon: 'emergency', value: stats?.laporanDarurat ?? '-', label: 'Darurat', color: 'text-rose-600' },
-            ].map(s => (
-              <div key={s.label} className="flex flex-col items-center px-4 py-2.5">
-                <span className={`material-symbols-outlined text-[16px] ${s.color} mb-0.5`}>{s.icon}</span>
-                <p className="font-extrabold text-slate-800 text-sm leading-none">{s.value}</p>
-                <p className="text-[8px] text-slate-500 uppercase tracking-widest font-bold mt-0.5">{s.label}</p>
-              </div>
-            ))}
-          </div>
-        </div>
-      </main>
+        {/* ── RIWAYAT LAPORAN VIEW ───────────────────────────────────────── */}
+        {activeMenu === 'riwayat' && (
+          <main className="flex-1 overflow-y-auto m-3 md:m-4 bg-white rounded-xl border border-slate-200 shadow-sm">
+            <QcReportHistory tugas={filteredTugas} wilayahFilter={wilayahSelect} />
+          </main>
+        )}
+      </div>
 
       {/* ── Emergency Detail Modal ──────────────────────────────────────── */}
       {selectedEmergency && (

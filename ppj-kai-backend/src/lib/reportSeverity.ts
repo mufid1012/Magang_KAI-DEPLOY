@@ -10,7 +10,11 @@ export async function emergencyCategoryKeys(): Promise<string[]> {
   return [...categories.filter(category => category.color === 'error').map(category => category.key), ...LEGACY_EMERGENCY_KEYS.filter(key => !known.has(key))];
 }
 
-export interface CategoryInfo { label: string; emergency: boolean }
+/** Category level from KategoriTemuan.color: error = darurat, warning = waspada, anything else = normal. */
+export type CategoryLevel = 'darurat' | 'waspada' | 'normal';
+export interface CategoryInfo { label: string; emergency: boolean; level: CategoryLevel }
+
+const levelOf = (color: string): CategoryLevel => (color === 'error' ? 'darurat' : color === 'warning' ? 'waspada' : 'normal');
 
 /** Label and severity per report key, using the same rule as emergencyCategoryKeys. */
 export async function categoryLookup(): Promise<(key: string) => CategoryInfo> {
@@ -18,9 +22,11 @@ export async function categoryLookup(): Promise<(key: string) => CategoryInfo> {
   const byKey = new Map(categories.map(category => [category.key, category]));
   return key => {
     const category = byKey.get(key);
-    if (category) return { label: category.label, emergency: category.color === 'error' };
-    if (key === KENDALA_PPJ_KEY) return { label: KENDALA_PPJ_LABEL, emergency: false };
+    if (category) return { label: category.label, emergency: category.color === 'error', level: levelOf(category.color) };
+    // Kendala PPJ (cuaca, kondisi petugas) bukan kerusakan jalur, tetapi perlu diperhatikan.
+    if (key === KENDALA_PPJ_KEY) return { label: KENDALA_PPJ_LABEL, emergency: false, level: 'waspada' };
     // Deleted category: the stored key is all that is left.
-    return { label: key.replace(/_/g, ' ').replace(/^\w/, c => c.toUpperCase()), emergency: LEGACY_EMERGENCY_KEYS.includes(key) };
+    const legacyEmergency = LEGACY_EMERGENCY_KEYS.includes(key);
+    return { label: key.replace(/_/g, ' ').replace(/^\w/, c => c.toUpperCase()), emergency: legacyEmergency, level: legacyEmergency ? 'darurat' : 'normal' };
   };
 }

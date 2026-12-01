@@ -4,6 +4,8 @@ import prisma from '../config/database';
 import { FORCE_STOPPED_CODE, gpsGaps, lockTracking } from '../lib/telemetry';
 import { forceStopTracking, stopTracking } from './tracking.controller';
 
+// These tests stop with bypassMode, so they must not depend on the developer's local .env.
+process.env.TRACKING_BYPASS_ENABLED = 'true';
 const db = prisma as any;
 const originalTransaction = db.$transaction;
 afterEach(() => { db.$transaction = originalTransaction; });
