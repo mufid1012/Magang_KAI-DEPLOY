@@ -9,6 +9,7 @@ import ImportResult from '../../components/admin/ImportResult';
 import PetugasHistory from '../../components/admin/PetugasHistory';
 import PetugasPicker from '../../components/admin/PetugasPicker';
 import type { Emergency,KategoriTemuan,ManagedUser,Petugas,RegisteredMapLocation,Stats,Tugas,TugasStatusFilter,WilayahItem } from '../../components/admin/types';
+import { managerLabel } from '../../components/admin/types';
 import UserEditor from '../../components/admin/UserEditor';
 
 
@@ -1195,14 +1196,16 @@ export default function AdminPage() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
                   {petugas.map(p => {
                     const aktif = p.tugasPpj.find(t => t.status === 'in_progress');
+                    // Task history is scoped to the viewer's own PPJ, so other managers' cards are view-only.
+                    const own = p.managedByMe !== false;
                     return (
                       <div
                         key={p.id}
-                        onClick={() => setSelectedPetugasHistory(p)}
-                        role="button"
-                        tabIndex={0}
-                        onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') setSelectedPetugasHistory(p); }}
-                        className="bg-slate-50 rounded-xl p-4 border border-slate-200 flex items-center gap-3 relative group cursor-pointer hover:border-primary/50 transition-colors focus:outline-none focus:ring-2 focus:ring-primary/40"
+                        onClick={own ? () => setSelectedPetugasHistory(p) : undefined}
+                        role={own ? 'button' : undefined}
+                        tabIndex={own ? 0 : undefined}
+                        onKeyDown={own ? e => { if (e.key === 'Enter' || e.key === ' ') setSelectedPetugasHistory(p); } : undefined}
+                        className={`bg-slate-50 rounded-xl p-4 border border-slate-200 flex items-center gap-3 relative group transition-colors ${own ? 'cursor-pointer hover:border-primary/50 focus:outline-none focus:ring-2 focus:ring-primary/40' : ''}`}
                       >
                         <div className="w-11 h-11 rounded-full flex items-center justify-center font-bold text-sm text-white shadow-inner shrink-0" style={{ background: petugasColor(p.nipp) }}>
                           {p.nama.substring(0, 2).toUpperCase()}
@@ -1210,13 +1213,18 @@ export default function AdminPage() {
                         <div className="flex-1 min-w-0">
                           <p className="font-bold text-slate-800 truncate text-sm group-hover:text-primary transition-colors">{p.nama}</p>
                           <p className="text-xs text-slate-500 mt-0.5 font-medium">{p.nipp}</p>
+                          {p.manager !== undefined && (
+                            <p className={`text-[11px] mt-1 truncate font-medium ${p.managedByMe ? 'text-emerald-700' : p.manager ? 'text-slate-500' : 'text-amber-700'}`} title="Pengelola">
+                              Dikelola: {managerLabel(p.manager)}
+                            </p>
+                          )}
                           {aktif && <p className="text-[11px] text-blue-700 font-semibold mt-1 truncate">{aktif.jalur}</p>}
                         </div>
                         <div className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md border shrink-0 ${aktif ? 'bg-blue-50 border-blue-200 text-blue-700' : 'bg-white border-slate-200 text-slate-500'}`}>
                           <div className={`w-1.5 h-1.5 rounded-full ${aktif ? 'bg-blue-500 animate-pulse' : 'bg-slate-400'}`}></div>
                           <span className="text-[10px] font-bold uppercase tracking-widest">{aktif ? 'Patroli' : 'Standby'}</span>
                         </div>
-                        {canWrite && (
+                        {canWrite && own && (
                           <button
                             onClick={(e) => { e.stopPropagation(); handleRemovePetugas(p.id); }}
                             title="Lepas petugas"
@@ -1381,7 +1389,7 @@ export default function AdminPage() {
       )}
 
       {/* Assign Task Modal */}
-      {showTaskModal && <AssignmentEditor setShowTaskModal={setShowTaskModal} form={form} setForm={setForm} petugas={petugas} handleStartPointChange={handleStartPointChange} filteredStations={filteredStations} isAdmin={isAdmin} registeredMapLocations={registeredMapLocations} handleEndPointChange={handleEndPointChange} haversineKm={haversineKm} loadingTaskLocations={loadingTaskLocations} handleCreateTugas={handleCreateTugas} submitting={submitting} />}
+      {showTaskModal && <AssignmentEditor setShowTaskModal={setShowTaskModal} form={form} setForm={setForm} petugas={petugas.filter(p => p.managedByMe !== false)} handleStartPointChange={handleStartPointChange} filteredStations={filteredStations} isAdmin={isAdmin} registeredMapLocations={registeredMapLocations} handleEndPointChange={handleEndPointChange} haversineKm={haversineKm} loadingTaskLocations={loadingTaskLocations} handleCreateTugas={handleCreateTugas} submitting={submitting} />}
 
       {/* Add Petugas Modal */}
       {showAddPetugasModal && <PetugasPicker setShowAddPetugasModal={setShowAddPetugasModal} searchPetugas={searchPetugas} setSearchPetugas={setSearchPetugas} availablePetugas={availablePetugas} selectedNipps={selectedNipps} setSelectedNipps={setSelectedNipps} handleAddPetugas={handleAddPetugas} addingPetugas={addingPetugas} />}
