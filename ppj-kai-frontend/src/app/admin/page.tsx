@@ -96,10 +96,9 @@ export default function AdminPage() {
 
   const [selectedEmergency, setSelectedEmergency] = useState<Emergency | null>(null);
   const [showTaskModal, setShowTaskModal] = useState(false);
-  const [activeTab, setActiveTab] = useState<'map' | 'tasks' | 'emergency'>('map');
 
   // Sidebar menu state
-  const [activeMenu, setActiveMenu] = useState<'penugasan' | 'liveview' | 'locationmap' | 'akun' | 'settings'>('penugasan');
+  const [activeMenu, setActiveMenu] = useState<'penugasan' | 'petugas' | 'insiden' | 'liveview' | 'locationmap' | 'akun' | 'settings'>('penugasan');
 
   const { positions: livePositions, error: liveError, lastUpdatedAt: liveUpdatedAt } = useLivePositions(!!user && activeMenu === 'liveview');
 
@@ -835,6 +834,35 @@ export default function AdminPage() {
             <span className="text-[9px] font-bold uppercase tracking-wider leading-none">Tugas</span>
           </button>
           <button
+            onClick={() => setActiveMenu('petugas')}
+            className={`w-16 h-12 md:w-14 md:h-14 rounded-2xl flex flex-col items-center justify-center gap-0.5 transition-all duration-200 ${
+              activeMenu === 'petugas'
+                ? 'bg-primary text-white shadow-lg shadow-primary/25'
+                : 'bg-transparent text-slate-500 hover:bg-slate-100 hover:text-slate-700'
+            }`}
+            title="Petugas Kelolaan"
+          >
+            <span className="material-symbols-outlined text-[20px] md:text-[22px]">groups</span>
+            <span className="text-[9px] font-bold uppercase tracking-wider leading-none">Petugas</span>
+          </button>
+          <button
+            onClick={() => setActiveMenu('insiden')}
+            className={`relative w-16 h-12 md:w-14 md:h-14 rounded-2xl flex flex-col items-center justify-center gap-0.5 transition-all duration-200 ${
+              activeMenu === 'insiden'
+                ? 'bg-rose-600 text-white shadow-lg shadow-rose-600/25'
+                : 'bg-transparent text-slate-500 hover:bg-rose-50 hover:text-rose-600'
+            }`}
+            title="Insiden Darurat"
+          >
+            <span className="material-symbols-outlined text-[20px] md:text-[22px]">emergency</span>
+            <span className="text-[9px] font-bold uppercase tracking-wider leading-none">Insiden</span>
+            {emergencies.length > 0 && (
+              <span className="absolute top-0.5 right-1 min-w-4 h-4 px-1 rounded-full bg-rose-600 text-white text-[9px] font-bold leading-4 text-center tabular-nums ring-2 ring-white">
+                {emergencies.length > 99 ? '99+' : emergencies.length}
+              </span>
+            )}
+          </button>
+          <button
             onClick={() => setActiveMenu('liveview')}
             className={`w-16 h-12 md:w-14 md:h-14 rounded-2xl flex flex-col items-center justify-center gap-0.5 transition-all duration-200 ${
               activeMenu === 'liveview'
@@ -913,123 +941,39 @@ export default function AdminPage() {
                 ))}
               </div>
 
-              {/* Activity Panel */}
+              {/* Penugasan Panel */}
               <div className="min-h-[400px] md:min-h-0 flex-1 bg-white border border-slate-200 rounded-xl shadow-sm flex flex-col overflow-hidden">
-                {/* Tabs */}
-                <div className="flex border-b border-slate-200 shrink-0 bg-slate-50">
-                  <button onClick={() => setActiveTab('map')} className={`flex-1 py-3 text-xs font-bold uppercase tracking-wider transition-colors border-b-2 ${activeTab === 'map' ? 'text-primary border-primary bg-primary-container/5' : 'text-slate-500 border-transparent hover:bg-slate-100'}`}>
-                    Petugas
-                  </button>
-                  <button onClick={() => setActiveTab('tasks')} className={`flex-1 py-3 text-xs font-bold uppercase tracking-wider transition-colors border-b-2 ${activeTab === 'tasks' ? 'text-primary border-primary bg-primary-container/5' : 'text-slate-500 border-transparent hover:bg-slate-100'}`}>
-                    Penugasan
-                  </button>
-                  <button onClick={() => setActiveTab('emergency')} className={`flex-1 py-3 text-xs font-bold uppercase tracking-wider transition-colors border-b-2 ${activeTab === 'emergency' ? 'text-rose-600 border-rose-600 bg-rose-50/50' : 'text-slate-500 border-transparent hover:bg-slate-100'}`}>
-                    Insiden
-                  </button>
+                <div className="flex items-center justify-between border-b border-slate-200 shrink-0 bg-slate-50 px-4 py-3">
+                  <span className="text-xs font-bold uppercase tracking-wider text-primary">Penugasan</span>
+                  <span className="text-[11px] font-semibold text-slate-500 tabular-nums">{tugas.length} tugas</span>
                 </div>
 
-                {/* List Content */}
                 <div className="flex-1 overflow-y-auto p-4 bg-white relative">
-
-                  {/* Petugas Tab */}
-                  {activeTab === 'map' && (
-                    <div className="space-y-3">
-                      {petugas.length === 0 && (
-                        <div className="text-center py-8">
-                          <span className="material-symbols-outlined text-slate-300 text-4xl mb-2">person_off</span>
-                          <p className="text-slate-500 text-sm font-medium px-4">Belum ada petugas di bawah kelolaan Anda.</p>
-                          <p className="text-slate-400 text-xs mt-1">Silakan klik Tambah Petugas di bawah.</p>
+                  <div className="space-y-3">
+                    {tugas.length === 0 && <p className="text-center text-slate-400 text-sm py-4">Belum ada tugas dibuat.</p>}
+                    {tugas.map(t => (
+                      <div key={t.id} onClick={() => void openTugasDetail(t)} className="bg-slate-50 rounded-xl p-4 border border-slate-200 cursor-pointer hover:border-primary/40 hover:bg-blue-50/30 transition-all group" role="button" tabIndex={0} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') void openTugasDetail(t); }}>
+                        <div className="flex justify-between items-start gap-2 mb-1">
+                          <p className="font-bold text-slate-800 text-sm leading-snug group-hover:text-primary transition-colors">{t.jalur}</p>
+                          {canWrite && (
+                            <button onClick={e => { e.stopPropagation(); handleDeleteTugas(t.id); }} title="Hapus tugas" className="text-slate-400 hover:text-rose-600 transition-colors p-1 rounded hover:bg-rose-100 shrink-0">
+                              <span className="material-symbols-outlined text-[16px]">delete</span>
+                            </button>
+                          )}
                         </div>
-                      )}
-                      {petugas.map(p => {
-                        const aktif = p.tugasPpj.find(t => t.status === 'in_progress');
-                        return (
-                          <div
-                            key={p.id}
-                            onClick={() => setSelectedPetugasHistory(p)}
-                            className="bg-slate-50 rounded-xl p-3 border border-slate-200 flex items-center gap-3 relative group cursor-pointer hover:border-primary/50 transition-colors"
-                          >
-                            <div className="w-10 h-10 rounded-full flex items-center justify-center font-bold text-sm text-white shadow-inner shrink-0" style={{ background: petugasColor(p.nipp) }}>
-                              {p.nama.substring(0, 2).toUpperCase()}
-                            </div>
-                            <div className="flex-1 min-w-0">
-                              <p className="font-bold text-slate-800 truncate text-sm group-hover:text-primary transition-colors">{p.nama}</p>
-                              <p className="text-xs text-slate-500 mt-0.5 font-medium">{p.nipp}</p>
-                            </div>
-                            <div className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md border shrink-0 ${aktif ? 'bg-blue-50 border-blue-200 text-blue-700' : 'bg-white border-slate-200 text-slate-500'}`}>
-                              <div className={`w-1.5 h-1.5 rounded-full ${aktif ? 'bg-blue-500 animate-pulse' : 'bg-slate-400'}`}></div>
-                              <span className="text-[10px] font-bold uppercase tracking-widest">{aktif ? 'Patroli' : 'Standby'}</span>
-                            </div>
-                            {/* Remove button (shows on hover) — only for admin/kupt */}
-                            {canWrite && (
-                              <button
-                                onClick={(e) => { e.stopPropagation(); handleRemovePetugas(p.id); }}
-                                className="absolute -top-2 -right-2 w-7 h-7 bg-white border border-slate-200 rounded-full text-slate-400 hover:text-rose-600 hover:border-rose-300 shadow-sm flex items-center justify-center opacity-0 group-hover:opacity-100 transition-all z-10"
-                              >
-                                <span className="material-symbols-outlined text-[16px]">delete</span>
-                              </button>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {/* Tasks Tab */}
-                  {activeTab === 'tasks' && (
-                    <div className="space-y-3">
-                      {tugas.length === 0 && <p className="text-center text-slate-400 text-sm py-4">Belum ada tugas dibuat.</p>}
-                      {tugas.map(t => (
-                        <div key={t.id} onClick={() => void openTugasDetail(t)} className="bg-slate-50 rounded-xl p-4 border border-slate-200 cursor-pointer hover:border-primary/40 hover:bg-blue-50/30 transition-all group" role="button" tabIndex={0} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') void openTugasDetail(t); }}>
-                          <div className="flex justify-between items-start gap-2 mb-1">
-                            <p className="font-bold text-slate-800 text-sm leading-snug group-hover:text-primary transition-colors">{t.jalur}</p>
-                            {canWrite && (
-                              <button onClick={e => { e.stopPropagation(); handleDeleteTugas(t.id); }} className="text-slate-400 hover:text-rose-600 transition-colors p-1 rounded hover:bg-rose-100 shrink-0">
-                                <span className="material-symbols-outlined text-[16px]">delete</span>
-                              </button>
-                            )}
-                          </div>
-                          <p className="text-xs text-primary font-semibold mb-3">{t.user?.nama}</p>
-                          <div className="flex items-center justify-between border-t border-slate-200 pt-3">
-                            <span className={`px-2 py-1 rounded text-[10px] font-bold uppercase tracking-wider border ${STATUS_COLOR[t.status]}`}>{STATUS_LABEL[t.status]}</span>
-                            <span className="text-xs font-semibold text-slate-500 bg-white border border-slate-200 px-2 py-0.5 rounded">
-                              {haversineKm(t.startPointLat, t.startPointLong, t.endPointLat, t.endPointLong)} km
-                            </span>
-                          </div>
+                        <p className="text-xs text-primary font-semibold mb-3">{t.user?.nama}</p>
+                        <div className="flex items-center justify-between border-t border-slate-200 pt-3">
+                          <span className={`px-2 py-1 rounded text-[10px] font-bold uppercase tracking-wider border ${STATUS_COLOR[t.status]}`}>{STATUS_LABEL[t.status]}</span>
+                          <span className="text-xs font-semibold text-slate-500 bg-white border border-slate-200 px-2 py-0.5 rounded">
+                            {haversineKm(t.startPointLat, t.startPointLong, t.endPointLat, t.endPointLong)} km
+                          </span>
                         </div>
-                      ))}
-                    </div>
-                  )}
-
-                  {/* Emergency Tab */}
-                  {activeTab === 'emergency' && (
-                    <div className="space-y-4">
-                      {/* Emergency List */}
-                      {emergencies.length === 0 && (
-                        <div className="text-center py-8">
-                          <span className="material-symbols-outlined text-slate-300 text-4xl mb-2">check_circle</span>
-                          <p className="text-slate-500 text-sm font-medium">Semua jalur terpantau aman.</p>
-                        </div>
-                      )}
-                      {emergencies.map(e => (
-                        <button key={e.id} onClick={() => setSelectedEmergency(e)} className="w-full text-left bg-white rounded-xl border border-slate-200 shadow-sm hover:border-rose-300 transition-all group overflow-hidden flex flex-col">
-                          {e.foto && <div className="w-full h-24 overflow-hidden"><img src={e.foto} alt="darurat" className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" /></div>}
-                          <div className="p-3">
-                            <div className="flex justify-between items-start mb-2">
-                              <span className="bg-rose-100 text-rose-700 px-2 py-0.5 rounded text-[10px] font-extrabold uppercase tracking-widest">{JENIS_LABEL[e.jenisTemuan] ?? e.jenisTemuan}</span>
-                              <span className="text-slate-500 text-[10px] font-semibold">{new Date(e.createdAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}</span>
-                            </div>
-                            <p className="font-bold text-slate-800 text-xs mb-1">{e.tracking?.tugas?.user?.nama}</p>
-                            <p className="text-slate-500 text-[10px] font-mono bg-slate-50 border border-slate-100 inline-block px-1.5 py-0.5 rounded">{e.latitude.toFixed(5)}, {e.longitude.toFixed(5)}</p>
-                          </div>
-                        </button>
-                      ))}
-                    </div>
-                  )}
+                      </div>
+                    ))}
+                  </div>
                 </div>
-
                 {/* Action Buttons (Docked) — only for admin/kupt */}
-                {canWrite && activeTab === 'tasks' && (
+                {canWrite && (
                   <div className="p-3 border-t border-slate-200 bg-slate-50 shrink-0 space-y-2">
                     {/* Excel Import/Export Row */}
                     <div className="w-full space-y-2">
@@ -1059,13 +1003,6 @@ export default function AdminPage() {
                     {/* Create Single Task Button */}
                     <button onClick={handleOpenTaskModal} className="w-full py-2.5 bg-primary text-white rounded-lg text-sm font-bold flex items-center justify-center gap-2 hover:bg-primary/90 shadow-sm transition-all active:scale-[0.98]">
                       <span className="material-symbols-outlined text-[18px]">add</span> Tugaskan Pemeriksa
-                    </button>
-                  </div>
-                )}
-                {canWrite && activeTab === 'map' && (
-                  <div className="p-3 border-t border-slate-200 bg-slate-50 shrink-0">
-                    <button onClick={() => { setShowAddPetugasModal(true); fetchAvailablePetugas(); setSelectedNipps([]); setSearchPetugas(''); }} className="w-full py-2.5 bg-white border border-primary text-primary rounded-lg text-sm font-bold flex items-center justify-center gap-2 hover:bg-primary/5 shadow-sm transition-all active:scale-[0.98]">
-                      <span className="material-symbols-outlined text-[18px]">person_add</span> Tambah Petugas Kelolaan
                     </button>
                   </div>
                 )}
@@ -1214,6 +1151,111 @@ export default function AdminPage() {
               </div>
             </main>
           </div>
+        )}
+
+        {/* ── PETUGAS VIEW ───────────────────────────────────── */}
+        {activeMenu === 'petugas' && (
+          <main className="flex-1 overflow-y-auto m-3 md:m-4 bg-white rounded-xl border border-slate-200 shadow-sm">
+            <div className="p-4 md:p-6">
+              <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 mb-5">
+                <div>
+                  <h2 className="text-lg font-extrabold text-slate-800 mb-1 tracking-tight">Petugas Kelolaan</h2>
+                  <p className="text-sm text-slate-500">
+                    {petugas.length} petugas · {petugas.filter(p => p.tugasPpj.some(t => t.status === 'in_progress')).length} sedang patroli
+                  </p>
+                </div>
+                {canWrite && (
+                  <button onClick={() => { setShowAddPetugasModal(true); fetchAvailablePetugas(); setSelectedNipps([]); setSearchPetugas(''); }} className="px-4 py-2.5 bg-primary text-white rounded-lg text-sm font-bold flex items-center justify-center gap-2 hover:bg-primary/90 shadow-sm transition-all active:scale-[0.98] shrink-0">
+                    <span className="material-symbols-outlined text-[18px]">person_add</span> Tambah Petugas Kelolaan
+                  </button>
+                )}
+              </div>
+
+              {petugas.length === 0 ? (
+                <div className="flex flex-col items-center justify-center py-20 text-center">
+                  <span className="material-symbols-outlined text-slate-200 text-6xl mb-4">person_off</span>
+                  <p className="text-slate-500 font-medium">Belum ada petugas di bawah kelolaan Anda.</p>
+                  {canWrite && <p className="text-slate-400 text-sm mt-1">Klik Tambah Petugas Kelolaan untuk menambahkan.</p>}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
+                  {petugas.map(p => {
+                    const aktif = p.tugasPpj.find(t => t.status === 'in_progress');
+                    return (
+                      <div
+                        key={p.id}
+                        onClick={() => setSelectedPetugasHistory(p)}
+                        role="button"
+                        tabIndex={0}
+                        onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') setSelectedPetugasHistory(p); }}
+                        className="bg-slate-50 rounded-xl p-4 border border-slate-200 flex items-center gap-3 relative group cursor-pointer hover:border-primary/50 transition-colors focus:outline-none focus:ring-2 focus:ring-primary/40"
+                      >
+                        <div className="w-11 h-11 rounded-full flex items-center justify-center font-bold text-sm text-white shadow-inner shrink-0" style={{ background: petugasColor(p.nipp) }}>
+                          {p.nama.substring(0, 2).toUpperCase()}
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <p className="font-bold text-slate-800 truncate text-sm group-hover:text-primary transition-colors">{p.nama}</p>
+                          <p className="text-xs text-slate-500 mt-0.5 font-medium">{p.nipp}</p>
+                          {aktif && <p className="text-[11px] text-blue-700 font-semibold mt-1 truncate">{aktif.jalur}</p>}
+                        </div>
+                        <div className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md border shrink-0 ${aktif ? 'bg-blue-50 border-blue-200 text-blue-700' : 'bg-white border-slate-200 text-slate-500'}`}>
+                          <div className={`w-1.5 h-1.5 rounded-full ${aktif ? 'bg-blue-500 animate-pulse' : 'bg-slate-400'}`}></div>
+                          <span className="text-[10px] font-bold uppercase tracking-widest">{aktif ? 'Patroli' : 'Standby'}</span>
+                        </div>
+                        {canWrite && (
+                          <button
+                            onClick={(e) => { e.stopPropagation(); handleRemovePetugas(p.id); }}
+                            title="Lepas petugas"
+                            className="absolute -top-2 -right-2 w-7 h-7 bg-white border border-slate-200 rounded-full text-slate-400 hover:text-rose-600 hover:border-rose-300 shadow-sm flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 transition-all z-10"
+                          >
+                            <span className="material-symbols-outlined text-[16px]">delete</span>
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </main>
+        )}
+
+        {/* ── INSIDEN VIEW ───────────────────────────────────── */}
+        {activeMenu === 'insiden' && (
+          <main className="flex-1 overflow-y-auto m-3 md:m-4 bg-white rounded-xl border border-slate-200 shadow-sm">
+            <div className="p-4 md:p-6">
+              <h2 className="text-lg font-extrabold text-slate-800 mb-1 tracking-tight">Insiden Darurat</h2>
+              <p className="text-sm text-slate-500 mb-5">
+                {emergencies.length === 0 ? 'Tidak ada laporan darurat.' : `${emergencies.length} laporan darurat dari petugas`}
+              </p>
+
+              {emergencies.length === 0 ? (
+                <div className="flex flex-col items-center justify-center py-20 text-center">
+                  <span className="material-symbols-outlined text-emerald-200 text-6xl mb-4">verified_user</span>
+                  <p className="text-slate-500 font-medium">Semua jalur terpantau aman.</p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+                  {emergencies.map(e => (
+                    <button key={e.id} type="button" onClick={() => setSelectedEmergency(e)} className="w-full text-left bg-white rounded-xl border border-slate-200 shadow-sm hover:border-rose-300 hover:shadow-md transition-all group overflow-hidden flex flex-col focus:outline-none focus:ring-2 focus:ring-rose-400/40">
+                      {e.foto
+                        ? <div className="w-full h-36 overflow-hidden bg-slate-100"><img src={e.foto} alt="Foto laporan darurat" className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" /></div>
+                        : <div className="w-full h-36 bg-rose-50 flex items-center justify-center text-rose-300"><span className="material-symbols-outlined text-5xl">no_photography</span></div>}
+                      <div className="p-4">
+                        <div className="flex justify-between items-start gap-2 mb-2">
+                          <span className="bg-rose-100 text-rose-700 px-2 py-0.5 rounded text-[10px] font-extrabold uppercase tracking-widest">{JENIS_LABEL[e.jenisTemuan] ?? e.jenisTemuan}</span>
+                          <span className="text-slate-500 text-[11px] font-semibold tabular-nums shrink-0">{new Date(e.createdAt).toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>
+                        </div>
+                        <p className="font-bold text-slate-800 text-sm">{e.tracking?.tugas?.user?.nama ?? 'Pelapor tidak diketahui'}</p>
+                        {e.tracking?.tugas?.jalur && <p className="text-xs text-slate-500 mt-0.5 truncate">{e.tracking.tugas.jalur}</p>}
+                        <p className="text-slate-500 text-[10px] font-mono bg-slate-50 border border-slate-100 inline-block px-1.5 py-0.5 rounded mt-2">{e.latitude.toFixed(5)}, {e.longitude.toFixed(5)}</p>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </main>
         )}
 
         {/* ── LIVE VIEW ──────────────────────────────────────── */}
