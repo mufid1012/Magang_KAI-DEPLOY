@@ -75,7 +75,7 @@ for (const [label, status, tracking] of [
 }
 
 test('deleting a pending task without inspection history deletes only while its status is unchanged', async () => {
-  mock('tugasPpj', 'findFirst', async () => ({ id: 5, status: 'pending', jalur: 'Jenar → Wojo', tanggal: new Date('2026-12-01'), assignedTo: 20, tracking: [] }));
+  mock('tugasPpj', 'findFirst', async () => ({ id: 5, status: 'pending', jalur: 'Jenar → Wojo', tanggal: new Date('2099-12-01'), assignedTo: 20, tracking: [] }));
   for (const [count, status] of [[1, 200], [0, 409]] as const) {
     const calls: string[] = [];
     mock('$', '$transaction', async (fn: any) => fn({
@@ -130,7 +130,7 @@ test('user updates reject non-boolean status and deactivating a PPJ mid-inspecti
 });
 
 test('manual assignments use catalog coordinates and reject points outside the list', async () => {
-  const base = { jalur: 'Jenar → Wojo', tanggal: '2026-12-01', assignedTo: 20, jamMulai: '08:00', jamSelesai: '16:00' };
+  const base = { jalur: 'Jenar → Wojo', tanggal: '2099-12-01', assignedTo: 20, jamMulai: '08:00', jamSelesai: '16:00' };
   mock('user', 'findFirst', async () => ({ id: 20 }));
   let created: any;
   // No duplicate and no overlapping task; checks and insert run inside the PPJ-locked transaction.
@@ -168,7 +168,7 @@ test('deactivating a KUPT whose PPJ still have open tasks is refused', async () 
 
 test('manual assignments need a start time', async () => {
   mock('$', '$transaction', noWrites);
-  const res = await call(createTugas, { body: { jalur: 'Jenar → Wojo', tanggal: '2026-12-01', assignedTo: 20, startPointName: 'Sta. Jenar', endPointName: 'Sta. Wojo' }, user: { id: 1, role: 'admin' } });
+  const res = await call(createTugas, { body: { jalur: 'Jenar → Wojo', tanggal: '2099-12-01', assignedTo: 20, startPointName: 'Sta. Jenar', endPointName: 'Sta. Wojo' }, user: { id: 1, role: 'admin' } });
   assert.equal(res.statusCode, 400);
 });
 

@@ -2,8 +2,10 @@
  * pdfmake document definition for the PPJ inspection report.
  *
  * Design notes (one line each, so the choices stay deliberate):
- * - Colour: KAI app navy #004482 carries structure; the darkened KAI orange marks findings only;
- *   red is reserved for emergency findings and an unsafe verdict.
+ * - Colour: KAI app navy #004482 carries structure; findings are colour-coded by severity,
+ *   red for emergency, yellow for caution and green for normal (yellow fills carry ink text, yellow and
+ *   green text use darker shades);
+ *   red also marks an unsafe verdict, and the darkened KAI orange is left for notices.
  * - Type: Helvetica, the PDF built-in face, because the server ships no font files and a
  *   formal inspection document needs nothing more expressive.
  * - Motif: a thin double rule ("rel") under the letterhead and every section heading.
@@ -25,14 +27,27 @@ export const REPORT_COLORS = {
   accent: '#b4500c',
   danger: '#ba1a1a',
   dangerSoft: '#fbeceb',
+  /** Ordinary findings: yellow fill (with ink text), dark amber for text on white, pale yellow row tint. */
+  warn: '#f2b705',
+  warnInk: '#7a5900',
+  warnSoft: '#fff7db',
+  /** Normal findings: green fill, dark green text on white, pale green row tint. */
+  ok: '#2e7d32',
+  okInk: '#1b5e20',
+  okSoft: '#e8f5e9',
 } as const;
 const C = REPORT_COLORS;
 const PAGE_WIDTH = 515;
+
+/** Finding severity from the category level: darurat (red), waspada (yellow), normal (green). */
+export type FindingLevel = 'darurat' | 'waspada' | 'normal';
 
 export interface ReportFinding {
   no: number;
   label: string;
   emergency: boolean;
+  /** Missing on older callers: emergency stays darurat, anything else waspada (the former yellow). */
+  level?: FindingLevel;
   createdAt: Date;
   lat: number;
   lng: number;
@@ -153,6 +168,19 @@ export function distanceAlongRouteKm(route: LatLng[], lat: number, lng: number):
   return bestKm;
 }
 
+/** Characters outside Helvetica's WinAnsi set print as garbage (→ became "!’"); swap them for printable ones. */
+export const printableText = (text: string) => text.replace(/\s*[→⟶➔]\s*/g, ' – ');
+
+/** Pixel size of a PNG data URL, read from its IHDR chunk; null when it is not a readable PNG. */
+export function pngSize(src: string): { width: number; height: number } | null {
+  const m = /^data:image\/png;base64,(.+)$/i.exec(src);
+  if (!m) return null;
+  const head = Buffer.from(m[1]!.slice(0, 44), 'base64');
+  if (head.length < 24 || head.toString('ascii', 12, 16) !== 'IHDR') return null;
+  const width = head.readUInt32BE(16), height = head.readUInt32BE(20);
+  return width && height ? { width, height } : null;
+}
+
 const printableImage = (src: string | null): src is string => !!src && /^data:image\/(png|jpe?g);base64,/i.test(src);
 
 // ---------- building blocks ----------
@@ -193,10 +221,29 @@ const tableLayout = {
 };
 const headerRow = (cells: string[]) => cells.map(text => ({ text, bold: true, fontSize: 8.5, color: C.muted, fillColor: C.soft }));
 
-function numberBadge(no: number, color: string) {
+export const findingLevel = (f: Pick<ReportFinding, 'emergency' | 'level'>): FindingLevel => f.emergency ? 'darurat' : f.level ?? 'waspada';
+const LEVEL_RANK: Record<FindingLevel, number> = { darurat: 2, waspada: 1, normal: 0 };
+
+/** Visual severity of a finding: darurat red, waspada yellow, normal green. A boolean is read as emergency or not. */
+export const findingTone = (level: FindingLevel | boolean) => {
+  const l: FindingLevel = level === true ? 'darurat' : level === false ? 'waspada' : level;
+  if (l === 'darurat') return { label: 'Darurat', fill: C.danger, onFill: '#ffffff', text: C.danger, soft: C.dangerSoft };
+  if (l === 'waspada') return { label: 'Hati-hati', fill: C.warn, onFill: C.ink, text: C.warnInk, soft: C.warnSoft };
+  return { label: 'Normal', fill: C.ok, onFill: '#ffffff', text: C.okInk, soft: C.okSoft };
+};
+
+/**
+ * Number chip drawn as a canvas rectangle with the digit laid over it. A nested table with its own fill
+ * would be painted over by the tinted finding row around it.
+ */
+const BADGE_WIDTH = 16;
+function numberBadge(no: number, color: string, textColor = '#ffffff') {
+  // The badge column is exactly BADGE_WIDTH wide, so centred text lines up with the rectangle.
   return {
-    table: { widths: [14], body: [[{ text: String(no), bold: true, fontSize: 9, color: '#ffffff', fillColor: color, alignment: 'center' }]] },
-    layout: { hLineWidth: () => 0, vLineWidth: () => 0, paddingLeft: () => 1, paddingRight: () => 1, paddingTop: () => 1, paddingBottom: () => 1 },
+    stack: [
+      { canvas: [{ type: 'rect', x: 0, y: 0, w: BADGE_WIDTH, h: 14, color }] },
+      { text: String(no), bold: true, fontSize: no >= 100 ? 7 : 9, color: textColor, alignment: 'center', relativePosition: { x: 0, y: -12.5 } },
+    ],
   };
 }
 
@@ -349,8 +396,11 @@ function mapSection(input: ReportInput) {
     blocks.push({ image: input.map.image, width: PAGE_WIDTH });
     // Legend swatches mirror the pins drawn by staticMap (A is outlined, the rest are filled).
     const items: [string, string, string, string][] = [['A', '#ffffff', C.navy, 'titik mulai'], ['B', C.navy, '#ffffff', 'titik selesai']];
-    if (input.findings.some(f => !f.emergency)) items.push(['1', C.accent, '#ffffff', 'temuan']);
-    if (input.findings.some(f => f.emergency)) items.push(['1', C.danger, '#ffffff', 'temuan darurat']);
+    for (const level of ['normal', 'waspada', 'darurat'] as const) {
+      if (!input.findings.some(f => findingLevel(f) === level)) continue;
+      const tone = findingTone(level);
+      items.push(['1', tone.fill, tone.onFill, `temuan ${tone.label.toLowerCase()}`]);
+    }
     const row = items.flatMap(([glyph, fill, color, caption]) => [
       { text: glyph, fontSize: 7, bold: true, color, fillColor: fill, alignment: 'center', margin: [0, 1, 0, 0] },
       { text: caption, fontSize: 8.5, color: C.muted, margin: [0, 0, 10, 0] },
@@ -377,7 +427,7 @@ function findingsSection(input: ReportInput) {
 
   const groups = new Map<string, ReportFinding[]>();
   for (const f of input.findings) groups.set(f.label, [...(groups.get(f.label) ?? []), f]);
-  const ordered = [...groups.entries()].sort((a, b) => Number(b[1][0]!.emergency) - Number(a[1][0]!.emergency) || b[1].length - a[1].length);
+  const ordered = [...groups.entries()].sort((a, b) => LEVEL_RANK[findingLevel(b[1][0]!)] - LEVEL_RANK[findingLevel(a[1][0]!)] || b[1].length - a[1].length);
   const recap = {
     table: {
       headerRows: 1,
@@ -385,12 +435,12 @@ function findingsSection(input: ReportInput) {
       body: [
         headerRow(['Kategori', 'Tingkat', 'Jumlah', 'Nomor temuan']),
         ...ordered.map(([name, list]) => {
-          const emergency = list[0]!.emergency;
+          const tone = findingTone(findingLevel(list[0]!));
           return [
-            { text: name, bold: emergency, color: emergency ? C.danger : C.ink },
-            { text: emergency ? 'Darurat' : 'Biasa', color: emergency ? C.danger : C.ink },
-            String(list.length),
-            list.map(f => f.no).join(', '),
+            { text: name, bold: true, color: tone.text, fillColor: tone.soft },
+            { text: tone.label, bold: true, color: tone.text, fillColor: tone.soft },
+            { text: String(list.length), fillColor: tone.soft },
+            { text: list.map(f => f.no).join(', '), fillColor: tone.soft },
           ];
         }),
       ],
@@ -401,14 +451,14 @@ function findingsSection(input: ReportInput) {
   };
 
   const details = input.findings.map(f => {
-    const color = f.emergency ? C.danger : C.accent;
+    const tone = findingTone(findingLevel(f));
     const meta = [
       `${fmtClock(f.createdAt)} WIB`,
       ...(f.kmFromStart !== null ? [`km ${num(f.kmFromStart)} dari titik mulai`] : []),
       `${f.lat.toFixed(5)}, ${f.lng.toFixed(5)}`,
     ].join('   |   ');
     const body: any[] = [
-      { text: [{ text: f.label, bold: true, color: f.emergency ? C.danger : C.ink }, ...(f.emergency ? [{ text: '   Darurat', bold: true, color: C.danger, fontSize: 9 }] : [])], fontSize: 10.5 },
+      { text: [{ text: f.label, bold: true, color: tone.text }, { text: `   ${tone.label}`, bold: true, color: tone.text, fontSize: 9 }], fontSize: 10.5 },
       { text: meta, fontSize: 8.5, color: C.muted, margin: [0, 1, 0, 4] },
       { text: f.deskripsi?.trim() || 'Tanpa deskripsi.', fontSize: 9.5, color: f.deskripsi?.trim() ? C.ink : C.muted },
     ];
@@ -417,11 +467,18 @@ function findingsSection(input: ReportInput) {
     const photo = printableImage(f.foto) ? { image: f.foto, fit: [150, 112], alignment: 'right' } : { text: '' };
     return {
       unbreakable: true,
-      table: { widths: [20, '*', 150], body: [[numberBadge(f.no, color), { stack: body }, photo]] },
+      // Each finding sits on a tint of its severity colour, separated by a white gap. The tint is set per
+      // cell, not through layout.fillColor, which would also paint over the nested number badge.
+      table: { widths: [BADGE_WIDTH, '*', 150], body: [[
+        { ...numberBadge(f.no, tone.fill, tone.onFill), fillColor: tone.soft },
+        { stack: body, fillColor: tone.soft },
+        { ...photo, fillColor: tone.soft },
+      ]] },
       layout: {
-        hLineWidth: (i: number) => (i === 0 ? 0.5 : 0), vLineWidth: () => 0, hLineColor: () => C.line,
-        paddingLeft: (i: number) => (i === 0 ? 0 : 6), paddingRight: () => 0, paddingTop: () => 8, paddingBottom: () => 8,
+        hLineWidth: () => 0, vLineWidth: () => 0,
+        paddingLeft: () => 6, paddingRight: (i: number) => (i === 2 ? 6 : 0), paddingTop: () => 8, paddingBottom: () => 8,
       },
+      margin: [0, 0, 0, 6],
     };
   });
 
@@ -488,6 +545,23 @@ function telemetrySection(input: ReportInput) {
   return blocks;
 }
 
+const SIGNATURE_BOX_HEIGHT = 56;
+const SIGNATURE_LINE_WIDTH = 200;
+const SIGNATURE_MAX = { width: 150, height: 50 };
+
+/**
+ * Signature image scaled into the same maximum box for both signers, centred over the line and resting
+ * on it, so two signatures drawn on pads of different sizes still read as one row.
+ */
+function signatureBlock(signature: string | null | undefined) {
+  if (!signature || !printableImage(signature)) return { text: '' };
+  const size = pngSize(signature);
+  if (!size) return { image: signature, fit: [SIGNATURE_MAX.width, SIGNATURE_MAX.height], alignment: 'center', margin: [0, SIGNATURE_BOX_HEIGHT - SIGNATURE_MAX.height - 2, 0, 0] };
+  const scale = Math.min(SIGNATURE_MAX.width / size.width, SIGNATURE_MAX.height / size.height);
+  const width = size.width * scale, height = size.height * scale;
+  return { image: signature, width, height, alignment: 'center', margin: [0, SIGNATURE_BOX_HEIGHT - height - 2, 0, 0] };
+}
+
 function signOff(input: ReportInput) {
   const t = input.tracking;
   const blocks: any[] = [];
@@ -503,9 +577,13 @@ function signOff(input: ReportInput) {
   const signer = (role: string, person: { nama: string; nipp: string } | null, note: string, signature: string | null | undefined) => ({
     stack: [
       label(role),
-      // Online signature above the line; without one the space stays free for a wet signature.
-      signature ? { image: signature, fit: [140, 50], margin: [0, 4, 0, 2] } : { text: '', margin: [0, 34, 0, 0] },
-      { canvas: [{ type: 'line', x1: 0, y1: 0, x2: 200, y2: 0, lineWidth: 0.6, lineColor: C.ink }] },
+      // Fixed-height box so both signature lines sit at the same height whether or not a column has an
+      // online signature; without one the space stays free for a wet signature.
+      {
+        table: { widths: [SIGNATURE_LINE_WIDTH], heights: [SIGNATURE_BOX_HEIGHT], body: [[signatureBlock(signature)]] },
+        layout: { hLineWidth: () => 0, vLineWidth: () => 0, paddingLeft: () => 0, paddingRight: () => 0, paddingTop: () => 0, paddingBottom: () => 0 },
+      },
+      { canvas: [{ type: 'line', x1: 0, y1: 0, x2: SIGNATURE_LINE_WIDTH, y2: 0, lineWidth: 0.6, lineColor: C.ink }] },
       { text: person?.nama ?? ' ', bold: true, fontSize: 10, margin: [0, 4, 0, 0] },
       { text: person ? `NIPP ${person.nipp}` : '', fontSize: 9, color: C.muted },
       { text: note, fontSize: 8.5, color: t?.approved || role.startsWith('Petugas') ? C.muted : C.danger, margin: [0, 2, 0, 0] },
@@ -524,7 +602,8 @@ function signOff(input: ReportInput) {
 
 // ---------- document ----------
 
-export function buildInspectionReport(input: ReportInput): any {
+export function buildInspectionReport(raw: ReportInput): any {
+  const input: ReportInput = { ...raw, jalur: printableText(raw.jalur) };
   const number = reportNumber(input.id);
   const printed = `${fmtShortDate(input.printedAt)}, ${fmtClock(input.printedAt)} WIB`;
   let count = 0;

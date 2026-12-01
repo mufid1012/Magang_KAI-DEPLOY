@@ -21,6 +21,7 @@ import { isNativeApp, useGPS } from '../../../hooks/useGPS';
 import api from '../../../lib/api';
 import { playNotification,speakAnnouncement,unlockNotificationAudio } from '../../../lib/audio';
 import { showToast } from '../../../lib/toast';
+import { categoryClass } from '@/lib/categoryLevel';
 
 const DynamicMap = dynamic(() => import('../../../components/map/DynamicMap'), { ssr: false });
 
@@ -893,7 +894,7 @@ export default function TrackingPage() {
                 <div className="grid grid-cols-2 gap-sm">
                   {emergencyCategories.map(c => (
                     <button key={c.key} onClick={() => setJenisTemuan(c.key)}
-                      className={`flex flex-col items-center justify-center p-md rounded-xl border-2 transition-colors active:scale-95 ${jenisTemuan === c.key ? `border-${c.color} bg-${c.color}-container/20 text-${c.color}` : 'border-outline-variant bg-surface-container-lowest text-on-surface'}`}>
+                      className={`flex flex-col items-center justify-center p-md rounded-xl border-2 transition-colors active:scale-95 ${jenisTemuan === c.key ? categoryClass(c.color).picked : 'border-outline-variant bg-surface-container-lowest text-on-surface'}`}>
                       <span className="material-symbols-outlined text-h1" style={jenisTemuan === c.key ? { fontVariationSettings: "'FILL' 1" } : {}}>{c.icon}</span>
                       <span className="font-label-sm text-label-sm text-center">{c.label}</span>
                     </button>

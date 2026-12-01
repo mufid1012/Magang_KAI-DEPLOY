@@ -4,6 +4,8 @@ import prisma from '../config/database';
 import { approveTracking, createNearbyWarning, getNearbyWarnings, stopTracking } from './tracking.controller';
 const signaturePng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAwS2OUAAAAABJRU5ErkJggg==';
 
+// Stops here use bypassMode, so they must not depend on the developer's local .env.
+process.env.TRACKING_BYPASS_ENABLED = 'true';
 const route = { startPointLat: -7.8, startPointLong: 110.3, endPointLat: -7.8, endPointLong: 110.5, startPointName: 'Sta. Yogyakarta', endPointName: 'Sta. Lempuyangan' };
 const request = () => ({ user: { id: 7 }, query: { tugasId: '12', lat: '-7.8', lng: '110.37' }, body: { tugasId: 12, lat: -7.8, lng: 110.37 } } as any);
 function response() {

@@ -2,11 +2,12 @@ import fs from 'fs';
 import path from 'path';
 import { taskScope } from '../lib/accessScope';
 import { categoryLookup, emergencyCategoryKeys } from '../lib/reportSeverity';
+import { trimSignature } from '../lib/signatureImage';
 import { speedSummary, type SpeedState } from '../../../shared/telemetry';
 import { Request, Response } from 'express';
 import prisma from '../config/database';
 import { renderStaticMap, type LatLng, type MapMarker } from '../lib/staticMap';
-import { buildInspectionReport, distanceAlongRouteKm, REPORT_COLORS, reportRoute, type ReportFinding } from '../lib/inspectionReport';
+import { buildInspectionReport, distanceAlongRouteKm, findingLevel, findingTone, REPORT_COLORS, reportRoute, type ReportFinding } from '../lib/inspectionReport';
 import { resolveTugasStatus } from '../utils/tugasStatus';
 import { loadGpsGaps } from '../lib/telemetry';
 
@@ -50,7 +51,10 @@ async function reportMap(
     const end: LatLng | null = route.length ? route[route.length - 1]! : tracking.endLat !== null && tracking.endLong !== null ? [tracking.endLat, tracking.endLong] : null;
     if (end) markers.push({ lat: end[0], lng: end[1], label: 'B', color: REPORT_COLORS.navy });
   }
-  for (const f of findings) markers.push({ lat: f.lat, lng: f.lng, label: String(f.no), color: f.emergency ? REPORT_COLORS.danger : REPORT_COLORS.accent });
+  for (const f of findings) {
+    const tone = findingTone(findingLevel(f));
+    markers.push({ lat: f.lat, lng: f.lng, label: String(f.no), color: tone.fill, textColor: tone.onFill });
+  }
 
   const notes: string[] = [];
   if (route.length < 2) {
@@ -239,6 +243,7 @@ export const downloadTugasReport = async (req: Request, res: Response) => {
         no: i + 1,
         label: info.label,
         emergency: info.emergency,
+        level: info.level,
         createdAt: lap.createdAt,
         lat: lap.latitude,
         lng: lap.longitude,
@@ -275,8 +280,8 @@ export const downloadTugasReport = async (req: Request, res: Response) => {
         approved: latestTracking.approvalStatus === 'approved',
         approvedAt: latestTracking.approvedAt,
         approver: latestTracking.approver,
-        ttdPetugas: latestTracking.ttdPetugas,
-        ttdApprover: latestTracking.ttdApprover,
+        ttdPetugas: await trimSignature(latestTracking.ttdPetugas),
+        ttdApprover: await trimSignature(latestTracking.ttdApprover),
         unsafe: latestTracking.safetyStatus === 'tidak_aman',
         testMode: latestTracking.telemetryTest,
         forcedStop: latestTracking.forcedStopAt

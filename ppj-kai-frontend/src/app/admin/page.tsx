@@ -27,6 +27,7 @@ import { STATIONS } from '../../lib/stations';
 import { showToast } from '../../lib/toast';
 import { resolveTugasStatus } from '../../lib/tugasStatus';
 import { getApiErrorMessage } from '../../lib/utils';
+import { categoryClass } from '@/lib/categoryLevel';
 
 // Same deterministic color as AdminMap — NIPP → unique HSL color
 
@@ -190,7 +191,7 @@ export default function AdminPage() {
   const JENIS_COLOR: Record<string, string> = React.useMemo(() => {
     const map: Record<string, string> = {};
     kategoriList.forEach(k => {
-      map[k.key] = k.color === 'error' ? 'bg-rose-100 text-rose-700' : 'bg-blue-100 text-blue-700';
+      map[k.key] = categoryClass(k.color).chip;
     });
     return map;
   }, [kategoriList]);
@@ -714,7 +715,20 @@ export default function AdminPage() {
     .filter(t => t.status === 'in_progress')
     .map(t => ({ id: t.id, jalur: t.jalur, startPointLat: t.startPointLat, startPointLong: t.startPointLong, endPointLat: t.endPointLat, endPointLong: t.endPointLong, startPointName: t.startPointName, endPointName: t.endPointName, status: t.status, petugasNama: t.user?.nama, petugasNipp: t.user?.nipp })), [tugas]);
 
-  const handleMapEmergencyClick = useCallback((em: {id: number}) => { setSelectedEmergency(emergencies.find(e => e.id === em.id) || null); }, [emergencies]);
+  // Daftar laporan tidak membawa foto (bisa sampai 7 MB); foto diambil per laporan saat detail dibuka.
+  const [emergencyPhoto, setEmergencyPhoto] = useState<{ id: number; foto: string | null; status: 'loading' | 'done' | 'error' } | null>(null);
+  const emergencyPhotoRequest = React.useRef(0);
+  const openEmergency = useCallback((e: Emergency | null) => {
+    setSelectedEmergency(e);
+    const request = ++emergencyPhotoRequest.current;
+    if (!e) { setEmergencyPhoto(null); return; }
+    setEmergencyPhoto({ id: e.id, foto: null, status: 'loading' });
+    api.get(`/admin/emergency/${e.id}/foto`, { timeout: 20000 })
+      .then(res => { if (request === emergencyPhotoRequest.current) setEmergencyPhoto({ id: e.id, foto: res.data?.data?.foto || null, status: 'done' }); })
+      .catch(() => { if (request === emergencyPhotoRequest.current) setEmergencyPhoto({ id: e.id, foto: null, status: 'error' }); });
+  }, []);
+
+  const handleMapEmergencyClick = useCallback((em: {id: number}) => { openEmergency(emergencies.find(e => e.id === em.id) || null); }, [emergencies, openEmergency]);
 
   return (
     <div className="h-screen flex flex-col bg-[#F8FAFC] font-sans overflow-hidden">
@@ -1237,10 +1251,7 @@ export default function AdminPage() {
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
                   {emergencies.map(e => (
-                    <button key={e.id} type="button" onClick={() => setSelectedEmergency(e)} className="w-full text-left bg-white rounded-xl border border-slate-200 shadow-sm hover:border-rose-300 hover:shadow-md transition-all group overflow-hidden flex flex-col focus:outline-none focus:ring-2 focus:ring-rose-400/40">
-                      {e.foto
-                        ? <div className="w-full h-36 overflow-hidden bg-slate-100"><img src={e.foto} alt="Foto laporan darurat" className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" /></div>
-                        : <div className="w-full h-36 bg-rose-50 flex items-center justify-center text-rose-300"><span className="material-symbols-outlined text-5xl">no_photography</span></div>}
+                    <button key={e.id} type="button" onClick={() => openEmergency(e)} className="w-full text-left bg-white rounded-xl border border-slate-200 shadow-sm hover:border-rose-300 hover:shadow-md transition-all group overflow-hidden flex flex-col focus:outline-none focus:ring-2 focus:ring-rose-400/40">
                       <div className="p-4">
                         <div className="flex justify-between items-start gap-2 mb-2">
                           <span className="bg-rose-100 text-rose-700 px-2 py-0.5 rounded text-[10px] font-extrabold uppercase tracking-widest">{JENIS_LABEL[e.jenisTemuan] ?? e.jenisTemuan}</span>
@@ -1325,7 +1336,19 @@ export default function AdminPage() {
               </h3>
               <button onClick={() => setSelectedEmergency(null)} className="text-white/70 hover:text-white transition-colors"><span className="material-symbols-outlined">close</span></button>
             </div>
-            {selectedEmergency.foto && <div className="w-full h-56 bg-slate-100"><img src={selectedEmergency.foto} alt="darurat" className="w-full h-full object-cover" /></div>}
+            {(() => {
+              const photo = emergencyPhoto?.id === selectedEmergency.id ? emergencyPhoto : null;
+              const foto = selectedEmergency.foto || photo?.foto;
+              if (foto) return <div className="w-full h-56 bg-slate-100"><img src={foto} alt="Foto laporan darurat" className="w-full h-full object-cover" /></div>;
+              if (photo?.status === 'loading') return <div className="w-full h-56 bg-slate-100 animate-pulse flex items-center justify-center text-xs font-semibold text-slate-400">Memuat foto…</div>;
+              if (photo?.status === 'error') return (
+                <div className="w-full py-6 bg-slate-50 border-b border-slate-100 flex flex-col items-center gap-2 text-xs font-semibold text-slate-500">
+                  Foto gagal dimuat.
+                  <button type="button" onClick={() => openEmergency(selectedEmergency)} className="text-primary hover:underline">Coba lagi</button>
+                </div>
+              );
+              return <div className="w-full py-4 bg-slate-50 border-b border-slate-100 flex items-center justify-center gap-2 text-xs font-semibold text-slate-400"><span className="material-symbols-outlined text-[18px]">no_photography</span>Laporan ini dikirim tanpa foto</div>;
+            })()}
             <div className="p-6 space-y-5">
               <div className="flex justify-between items-center border-b border-slate-100 pb-3">
                 <span className="bg-rose-100 text-rose-700 px-3 py-1 rounded-md text-xs font-extrabold uppercase tracking-widest">{JENIS_LABEL[selectedEmergency.jenisTemuan] ?? selectedEmergency.jenisTemuan}</span>
