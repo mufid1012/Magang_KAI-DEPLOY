@@ -28,6 +28,8 @@ import { STATIONS } from '../../lib/stations';
 import { showToast } from '../../lib/toast';
 import { resolveTugasStatus } from '../../lib/tugasStatus';
 import { getApiErrorMessage } from '../../lib/utils';
+import { inDateRange, localDateKey } from '../../lib/dateRange';
+import DateRangeFilter from '../../components/common/DateRangeFilter';
 import { categoryClass } from '@/lib/categoryLevel';
 
 // Same deterministic color as AdminMap — NIPP → unique HSL color
@@ -95,6 +97,11 @@ export default function AdminPage() {
   const [petugas, setPetugas] = useState<Petugas[]>([]);
   const [tugas, setTugas] = useState<Tugas[]>([]);
   const [emergencies, setEmergencies] = useState<Emergency[]>([]);
+  const [insidenRange, setInsidenRange] = useState({ from: '', to: '' });
+  const shownEmergencies = React.useMemo(
+    () => emergencies.filter(e => inDateRange(localDateKey(e.createdAt), insidenRange.from, insidenRange.to)),
+    [emergencies, insidenRange],
+  );
 
   const [selectedEmergency, setSelectedEmergency] = useState<Emergency | null>(null);
   const [showTaskModal, setShowTaskModal] = useState(false);
@@ -1247,18 +1254,35 @@ export default function AdminPage() {
           <main className="flex-1 overflow-y-auto m-3 md:m-4 bg-white rounded-xl border border-slate-200 shadow-sm">
             <div className="p-4 md:p-6">
               <h2 className="text-lg font-extrabold text-slate-800 mb-1 tracking-tight">Insiden Darurat</h2>
-              <p className="text-sm text-slate-500 mb-5">
-                {emergencies.length === 0 ? 'Tidak ada laporan darurat.' : `${emergencies.length} laporan darurat dari petugas`}
+              <p className="text-sm text-slate-500 mb-4">
+                {emergencies.length === 0
+                  ? 'Tidak ada laporan darurat.'
+                  : insidenRange.from || insidenRange.to
+                    ? `${shownEmergencies.length} dari ${emergencies.length} laporan darurat dari petugas`
+                    : `${emergencies.length} laporan darurat dari petugas`}
               </p>
+              {emergencies.length > 0 && (
+                <DateRangeFilter
+                  from={insidenRange.from}
+                  to={insidenRange.to}
+                  onChange={(from, to) => setInsidenRange({ from, to })}
+                  className="mb-5"
+                />
+              )}
 
               {emergencies.length === 0 ? (
                 <div className="flex flex-col items-center justify-center py-20 text-center">
                   <span className="material-symbols-outlined text-emerald-200 text-6xl mb-4">verified_user</span>
                   <p className="text-slate-500 font-medium">Semua jalur terpantau aman.</p>
                 </div>
+              ) : shownEmergencies.length === 0 ? (
+                <div className="flex flex-col items-center justify-center py-16 text-center">
+                  <span className="material-symbols-outlined text-slate-200 text-6xl mb-4">event_busy</span>
+                  <p className="text-slate-500 font-medium">Tidak ada insiden pada rentang tanggal ini.</p>
+                </div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
-                  {emergencies.map(e => (
+                  {shownEmergencies.map(e => (
                     <button key={e.id} type="button" onClick={() => openEmergency(e)} className="w-full text-left bg-white rounded-xl border border-slate-200 shadow-sm hover:border-rose-300 hover:shadow-md transition-all group overflow-hidden flex flex-col focus:outline-none focus:ring-2 focus:ring-rose-400/40">
                       <div className="p-4">
                         <div className="flex justify-between items-start gap-2 mb-2">

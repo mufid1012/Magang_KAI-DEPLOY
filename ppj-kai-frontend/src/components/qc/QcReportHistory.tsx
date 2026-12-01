@@ -3,6 +3,8 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { formatDuration, petugasColor } from '../../../../shared/display';
 import api from '../../lib/api';
 import { showToast } from '../../lib/toast';
+import { inDateRange } from '../../lib/dateRange';
+import DateRangeFilter from '../common/DateRangeFilter';
 
 export interface QcHistoryTugas {
   id: number;
@@ -19,7 +21,7 @@ const FINISHED: Record<string, { label: string; cls: string; bar: string }> = {
   completed: { label: 'Disetujui', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200', bar: 'bg-emerald-500' },
   rejected: { label: 'Ditolak', cls: 'bg-rose-50 text-rose-700 border-rose-200', bar: 'bg-rose-500' },
 };
-const RANGES = [{ value: '7', label: '7 hari terakhir' }, { value: '30', label: '30 hari terakhir' }, { value: '90', label: '90 hari terakhir' }, { value: 'all', label: 'Semua waktu' }];
+const RANGES = [{ value: '7', label: '7 hari terakhir' }, { value: '30', label: '30 hari terakhir' }, { value: '90', label: '90 hari terakhir' }, { value: 'all', label: 'Semua waktu' }, { value: 'custom', label: 'Pilih rentang tanggal…' }];
 
 // The PDF endpoint answers errors as JSON, but a blob request hands them back as a Blob.
 async function blobErrorMessage(error: unknown): Promise<string> {
@@ -38,18 +40,20 @@ export default function QcReportHistory({ tugas, wilayahFilter }: { tugas: QcHis
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('all');
   const [range, setRange] = useState('30');
+  const [custom, setCustom] = useState({ from: '', to: '' });
   const [downloadingId, setDownloadingId] = useState<number | null>(null);
 
   const finished = useMemo(() => tugas.filter(t => t.status in FINISHED && t.tracking?.[0]), [tugas]);
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const since = range === 'all' ? null : (() => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - Number(range) + 1); return d.getTime(); })();
+    const since = range === 'all' || range === 'custom' ? null : (() => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - Number(range) + 1); return d.getTime(); })();
     return finished
       .filter(t => status === 'all' || t.status === status)
       .filter(t => since === null || new Date(t.tanggal).getTime() >= since)
+      .filter(t => range !== 'custom' || inDateRange(t.tanggal.slice(0, 10), custom.from, custom.to))
       .filter(t => !q || [t.jalur, t.user?.nama, t.user?.nipp].some(v => v?.toLowerCase().includes(q)))
       .sort((a, b) => new Date(b.tanggal).getTime() - new Date(a.tanggal).getTime() || b.id - a.id);
-  }, [finished, query, status, range]);
+  }, [finished, query, status, range, custom]);
 
   const [preview, setPreview] = useState<{ tugas: QcHistoryTugas; url: string | null; error: string } | null>(null);
   const fileName = (t: QcHistoryTugas) => `Laporan_Inspeksi_PPJ_${t.id}${t.status === 'completed' ? '' : '_DRAFT'}.pdf`;
@@ -124,6 +128,9 @@ export default function QcReportHistory({ tugas, wilayahFilter }: { tugas: QcHis
           {RANGES.map(r => <option key={r.value} value={r.value}>{r.label}</option>)}
         </select>
       </div>
+      {range === 'custom' && (
+        <DateRangeFilter from={custom.from} to={custom.to} onChange={(from, to) => setCustom({ from, to })} className="mb-5 -mt-3" />
+      )}
 
       {shown.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-16 text-center">

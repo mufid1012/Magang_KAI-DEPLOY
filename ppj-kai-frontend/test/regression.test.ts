@@ -58,3 +58,13 @@ test('tracking gap after screen off is reported only when it lasted at least 30 
   assert.equal(gapOnReturn(0, 29_999), null);
   assert.equal(gapOnReturn(0, 120_000), 120_000);
 });
+
+test('date range filter is inclusive and treats empty bounds as open', async () => {
+  const { inDateRange, localDateKey } = await import('../src/lib/dateRange');
+  assert.equal(localDateKey(new Date(2026, 11, 2, 23, 59)), '2026-12-02');
+  assert.equal(localDateKey('not a date'), '');
+  assert.equal(inDateRange('2026-12-02', '', ''), true);
+  assert.equal(inDateRange('2026-12-02', '2026-12-02', '2026-12-02'), true);
+  assert.equal(inDateRange('2026-12-01', '2026-12-02', ''), false);
+  assert.equal(inDateRange('2026-12-03', '', '2026-12-02'), false);
+});
