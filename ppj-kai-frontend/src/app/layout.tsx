@@ -2,6 +2,7 @@ import type { Metadata,Viewport } from "next";
 import { Inter } from "next/font/google";
 import AuthGuard from "../components/common/AuthGuard";
 import OfflineSyncProvider from "../components/common/OfflineSyncProvider";
+import PullToRefresh from "../components/common/PullToRefresh";
 import "./globals.css";
 
 const inter = Inter({ subsets: ["latin"] });
@@ -31,6 +32,7 @@ export default function RootLayout({
         <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet" />
       </head>
       <body className={`${inter.className} min-h-screen flex flex-col bg-background text-on-background antialiased selection:bg-primary-container selection:text-on-primary-container`}>
+        <PullToRefresh />
         <AuthGuard>
           <OfflineSyncProvider>
             {children}
