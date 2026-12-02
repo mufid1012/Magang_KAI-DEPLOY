@@ -21,6 +21,17 @@ public class MainActivity extends BridgeActivity {
     private AlertDialog gate;
 
     @Override
+    public void onCreate(android.os.Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        // Back would finish the activity, destroying the WebView and with it GPS tracking and uploads.
+        // Send the app to the background instead, like Home.
+        getOnBackPressedDispatcher().addCallback(this, new androidx.activity.OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() { moveTaskToBack(true); }
+        });
+    }
+
+    @Override
     public void onResume() {
         super.onResume();
         if (gate != null) gate.dismiss();

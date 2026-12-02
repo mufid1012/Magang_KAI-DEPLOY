@@ -35,5 +35,7 @@ cd android && ./gradlew assembleRelease   # lalu tanda tangani dengan apksigner 
 
 1. Pasang APK, izinkan "instal dari sumber tidak dikenal".
 2. Saat diminta: izinkan lokasi ("Saat aplikasi digunakan" cukup), notifikasi, dan "jangan optimalkan baterai".
-3. Xiaomi/Oppo/Vivo/Realme: aktifkan juga *Autostart* dan set baterai aplikasi ke "Tanpa batasan"
+3. Jangan menutup aplikasi dengan menggesernya dari daftar aplikasi terbaru selama inspeksi: Android ikut
+   mematikan GPS. Tombol Kembali/Home dan layar mati aman.
+4. Xiaomi/Oppo/Vivo/Realme: aktifkan juga *Autostart* dan set baterai aplikasi ke "Tanpa batasan"
    di pengaturan HP; layar ini berbeda per merek dan tidak bisa dibuka otomatis.
