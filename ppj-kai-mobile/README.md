@@ -10,7 +10,8 @@ tercatat saat layar HP mati atau aplikasi diminimalkan, hal yang tidak bisa dila
   Di browser biasa tetap memakai GPS browser.
 - Saat layar mati, timer halaman berhenti setelah ±30 detik tetapi callback GPS tetap jalan, jadi
   `TelemetryCard` mengunggah antrean dari callback GPS.
-- `MainActivity` meminta izin notifikasi (Android 13+) dan pengecualian optimasi baterai.
+- `MainActivity` mengunci aplikasi (dialog tak bisa ditutup, dicek ulang tiap aplikasi dibuka) sampai izin lokasi,
+  GPS, izin notifikasi (Android 13+), pengecualian optimasi baterai menyala dan mode hemat baterai mati.
 
 ## Build
 
