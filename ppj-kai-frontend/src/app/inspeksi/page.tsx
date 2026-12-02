@@ -191,6 +191,12 @@ export default function InspeksiIndexPage() {
     };
 
     fetchTasks();
+    // New tasks from the admin must show up without reopening the app (the Android app is
+    // minimised, not closed, so it never reloads): poll while visible and refetch on return.
+    const poll = setInterval(() => { if (document.visibilityState === 'visible') void fetchTasks(); }, 30_000);
+    const onVisible = () => { if (document.visibilityState === 'visible') void fetchTasks(); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => { clearInterval(poll); document.removeEventListener('visibilitychange', onVisible); };
   }, [router]);
 
   if (loading) {
