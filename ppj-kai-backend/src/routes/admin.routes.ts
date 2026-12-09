@@ -7,7 +7,7 @@ import { createQcNote, deleteQcNote, getQcNotes, getQcSummary } from '../control
 import { getWarningReport } from '../controllers/warningReport.controller';
 import {
   getStats, getAllPetugas, getAvailablePetugas, addPetugasToManager,
-  removePetugasFromManager, getAllTugas, createTugas, deleteTugas, getAllEmergency, getEmergencyPhoto, updateEmergencyStatus,
+  removePetugasFromManager, getAllTugas, createTugas, deleteTugas, getAllEmergency, getEmergencyPhoto, getEmergencyExtraPhoto, updateEmergencyStatus,
   getAllUsers, createUser, updateUser, deleteUser, getAllWilayah, getLivePositions, getAuditLog,
   downloadTugasTemplate, importTugasFromExcel,
   getKategoriTemuan, createKategoriTemuan, updateKategoriTemuan, deleteKategoriTemuan,
@@ -45,6 +45,7 @@ router.get('/petugas', requireAuth, requireAdminLike, getAllPetugas);
 router.get('/tugas', requireAuth, requireAdminLike, getAllTugas);
 router.get('/emergency', requireAuth, requireAdminLike, getAllEmergency);
 router.get('/emergency/:id/foto', requireAuth, requireAdminLike, getEmergencyPhoto);
+router.get('/emergency/:id/foto/:fotoId', requireAuth, requireAdminLike, getEmergencyExtraPhoto);
 router.get('/live-positions', requireAuth, requireAdminLike, getLivePositions);
 router.get('/qc/summary', requireAuth, requireAdminLike, getQcSummary);
 router.get('/warnings', requireAuth, requireAdminLike, getWarningReport);

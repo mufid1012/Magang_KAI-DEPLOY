@@ -23,8 +23,8 @@ function input(overrides: Partial<ReportInput> = {}): ReportInput {
     route,
     map: { image: null, note: null },
     findings: [
-      { no: 1, label: 'Bantalan retak', emergency: false, createdAt: new Date('2026-11-14T01:30:00Z'), lat: -6.918, lng: 107.62, deskripsi: 'Retak rambut', foto: null, kmFromStart: 1.15 },
-      { no: 2, label: 'Rel patah', emergency: true, createdAt: new Date('2026-11-14T01:50:00Z'), lat: -6.921, lng: 107.635, deskripsi: '', foto: 'data:image/webp;base64,AAAA', kmFromStart: 2.8 },
+      { no: 1, label: 'Bantalan retak', emergency: false, createdAt: new Date('2026-11-14T01:30:00Z'), lat: -6.918, lng: 107.62, deskripsi: 'Retak rambut', fotos: [], kmFromStart: 1.15 },
+      { no: 2, label: 'Rel patah', emergency: true, createdAt: new Date('2026-11-14T01:50:00Z'), lat: -6.921, lng: 107.635, deskripsi: '', fotos: [{ data: 'data:image/webp;base64,AAAA', sumber: null }], kmFromStart: 2.8 },
     ],
     speedEvents: [],
     logo: null,
@@ -123,7 +123,7 @@ test('tingkat temuan: darurat merah, hati-hati kuning, normal hijau', () => {
   const findings = [
     { ...base.findings[0]!, no: 1, emergency: false, level: 'normal' as const, label: 'Baut kendor' },
     { ...base.findings[0]!, no: 2, emergency: false, level: 'waspada' as const, label: 'Bantalan retak' },
-    { ...base.findings[1]!, no: 3, emergency: true, level: 'darurat' as const, foto: null },
+    { ...base.findings[1]!, no: 3, emergency: true, level: 'darurat' as const, fotos: [] },
   ];
   const json = JSON.stringify(buildInspectionReport(input({ findings })));
   for (const tint of [REPORT_COLORS.okSoft, REPORT_COLORS.warnSoft, REPORT_COLORS.dangerSoft]) assert.ok(json.includes(tint));
@@ -152,4 +152,15 @@ test('kotak tanda tangan petugas dan penyetuju sama tinggi walau hanya satu yang
   const boxes = [...JSON.stringify(doc).matchAll(/"heights":\[(\d+)\]/g)].map(m => m[1]);
   assert.equal(boxes.length, 2);
   assert.equal(boxes[0], boxes[1]);
+});
+
+test('temuan dengan banyak foto mencetak semua foto dan label galeri', () => {
+  const jpg = 'data:image/jpeg;base64,AAAA';
+  const base = input();
+  const fotos = [{ data: jpg, sumber: 'kamera' }, { data: jpg, sumber: 'galeri' }, { data: jpg, sumber: null }, { data: jpg, sumber: 'kamera' }];
+  const doc = buildInspectionReport(input({ findings: [{ ...base.findings[1]!, fotos }] }));
+  const json = JSON.stringify(doc);
+  assert.equal((json.match(/"image":"data:image\/jpeg/g) ?? []).length, 4);
+  assert.equal((json.match(/Dari galeri/g) ?? []).length, 1);
+  assert.ok(json.includes('"columns"'), 'foto dalam grid kolom');
 });

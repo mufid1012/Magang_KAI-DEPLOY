@@ -119,6 +119,7 @@ export const getTugasById = async (req: Request, res: Response) => {
           include: {
             laporan: {
               orderBy: { createdAt: 'desc' },
+              include: { fotoLain: { orderBy: { urutan: 'asc' }, select: { id: true, urutan: true, sumber: true } } },
             },
           },
         },
@@ -208,7 +209,7 @@ export const downloadTugasReport = async (req: Request, res: Response) => {
           orderBy: { createdAt: 'desc' },
           take: 1,
           include: {
-            laporan: { orderBy: { createdAt: 'asc' } },
+            laporan: { orderBy: { createdAt: 'asc' }, include: { fotoLain: { orderBy: { urutan: 'asc' }, select: { foto: true, sumber: true } } } },
             approver: { select: { nama: true, nipp: true } },
             forcedStopper: { select: { nama: true, nipp: true } },
             rejecter: { select: { nama: true, nipp: true } },
@@ -248,7 +249,7 @@ export const downloadTugasReport = async (req: Request, res: Response) => {
         lat: lap.latitude,
         lng: lap.longitude,
         deskripsi: lap.deskripsi,
-        foto: lap.foto,
+        fotos: [...(lap.foto ? [{ data: lap.foto, sumber: lap.fotoSumber }] : []), ...lap.fotoLain.map(f => ({ data: f.foto, sumber: f.sumber }))],
         kmFromStart: distanceAlongRouteKm(route, lap.latitude, lap.longitude),
       };
     });

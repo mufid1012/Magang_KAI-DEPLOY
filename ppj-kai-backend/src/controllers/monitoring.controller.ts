@@ -216,7 +216,8 @@ export const getAllEmergency = async (req: AuthRequest, res: Response) => {
       take: 1000,
       select: {
         id: true, trackingId: true, jenisTemuan: true, deskripsi: true, latitude: true, longitude: true, createdAt: true,
-        handlingStatus: true, handledAt: true, handlingNote: true,
+        handlingStatus: true, handledAt: true, handlingNote: true, fotoSumber: true,
+        _count: { select: { fotoLain: true } },
         handler: { select: { nama: true } },
         tracking: {
           select: { tugas: { select: { id: true, jalur: true, user: { select: { nama: true, nipp: true } } } } },
@@ -278,12 +279,33 @@ export const getEmergencyPhoto = async (req: AuthRequest, res: Response) => {
     if (!scope) return res.status(403).json({ success: false, message: 'Access denied' });
     const laporan = await prisma.laporan.findFirst({
       where: { id: Number(req.params.id), tracking: { tugas: scope } },
-      select: { foto: true },
+      select: { foto: true, fotoSumber: true, fotoLain: { orderBy: { urutan: 'asc' }, select: { id: true, urutan: true, sumber: true } } },
     });
     if (!laporan) return res.status(404).json({ success: false, message: 'Laporan tidak ditemukan' });
-    return res.json({ success: true, data: { foto: laporan.foto || null } });
+    return res.json({ success: true, data: { foto: laporan.foto || null, fotoSumber: laporan.fotoSumber, fotoLain: laporan.fotoLain } });
   } catch (error) {
     console.error('Get emergency photo error:', error);
+    return res.status(500).json({ success: false, message: 'Gagal mengambil foto laporan' });
+  }
+};
+
+export const getEmergencyExtraPhoto = async (req: AuthRequest, res: Response) => {
+  try {
+    const scope = await taskScope(req.user!.id, req.user!.role);
+    if (!scope) return res.status(403).json({ success: false, message: 'Access denied' });
+    const laporanId = Number(req.params.id);
+    const fotoId = Number(req.params.fotoId);
+    if (!Number.isSafeInteger(laporanId) || !Number.isSafeInteger(fotoId)) {
+      return res.status(400).json({ success: false, message: 'ID foto tidak valid' });
+    }
+    const row = await prisma.laporanFoto.findFirst({
+      where: { id: fotoId, laporanId, laporan: { tracking: { tugas: scope } } },
+      select: { foto: true, sumber: true },
+    });
+    if (!row) return res.status(404).json({ success: false, message: 'Foto tidak ditemukan' });
+    return res.json({ success: true, data: { foto: row.foto, sumber: row.sumber } });
+  } catch (error) {
+    console.error('Get emergency extra photo error:', error);
     return res.status(500).json({ success: false, message: 'Gagal mengambil foto laporan' });
   }
 };

@@ -38,7 +38,7 @@ export const getAllTugas = async (req: AuthRequest, res: Response) => {
           // Without summary the petugas history still needs report photos, so only those are added.
           select: {
             id: true, startTime: true, endTime: true, durasi: true, status: true, approvalStatus: true, safetyStatus: true, approvedAt: true, forcedStopAt: true, rejectionReason: true, earlyStopReason: true,
-            laporan: { select: { id: true, jenisTemuan: true, deskripsi: true, latitude: true, longitude: true, createdAt: true, ...(req.query.summary === 'true' ? {} : { foto: true }) } },
+            laporan: { select: { id: true, jenisTemuan: true, deskripsi: true, latitude: true, longitude: true, createdAt: true, fotoSumber: true, fotoLain: { orderBy: { urutan: 'asc' }, select: { id: true, urutan: true, sumber: true } }, ...(req.query.summary === 'true' ? {} : { foto: true }) } },
           },
         },
       },
@@ -235,7 +235,7 @@ export const getAdminTugasById = async (req: AuthRequest, res: Response) => {
     if (!Number.isSafeInteger(id) || id<=0) return res.status(400).json({success:false,message:'ID tugas tidak valid'});
     const scope=await taskScope(req.user!.id,req.user!.role);
     if (!scope) return res.status(403).json({success:false,message:'Access denied'});
-    const task=await prisma.tugasPpj.findFirst({ where:{id,...scope}, include:{ user:{select:{id:true,nama:true,nipp:true,jabatan:true,division:true,workArea:true}}, tracking:{orderBy:{createdAt:'desc'},take:1,include:{laporan:true,forcedStopper:{select:{nama:true,nipp:true}},rejecter:{select:{nama:true,nipp:true}}}}} });
+    const task=await prisma.tugasPpj.findFirst({ where:{id,...scope}, include:{ user:{select:{id:true,nama:true,nipp:true,jabatan:true,division:true,workArea:true}}, tracking:{orderBy:{createdAt:'desc'},take:1,include:{laporan:{include:{fotoLain: { orderBy: { urutan: 'asc' }, select: { id: true, urutan: true, sumber: true } }}},forcedStopper:{select:{nama:true,nipp:true}},rejecter:{select:{nama:true,nipp:true}}}}} });
     if (!task) return res.status(404).json({success:false,message:'Tugas tidak ditemukan'});
     const tracking=await Promise.all(task.tracking.map(async t=>({...t,gpsGaps:await loadGpsGaps(prisma,t)})));
     return res.json({success:true,data:{...task,tracking,status:resolveTugasStatus(task.status,task.tracking)}});

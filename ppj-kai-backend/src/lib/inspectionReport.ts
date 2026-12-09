@@ -52,7 +52,8 @@ export interface ReportFinding {
   lat: number;
   lng: number;
   deskripsi: string;
-  foto: string | null;
+  /** First photo at index 0, then the extra ones in upload order. */
+  fotos: { data: string; sumber: string | null }[];
   kmFromStart: number | null;
 }
 
@@ -464,21 +465,32 @@ function findingsSection(input: ReportInput) {
       { text: meta, fontSize: 8.5, color: C.muted, margin: [0, 1, 0, 4] },
       { text: f.deskripsi?.trim() || 'Tanpa deskripsi.', fontSize: 9.5, color: f.deskripsi?.trim() ? C.ink : C.muted },
     ];
-    if (f.foto && !printableImage(f.foto)) body.push({ text: 'Foto tersimpan di aplikasi, formatnya tidak dapat dicetak.', fontSize: 8.5, color: C.muted, margin: [0, 4, 0, 0] });
-    // Photo sits beside the text so several findings fit on one page.
-    const photo = printableImage(f.foto) ? { image: f.foto, fit: [150, 112], alignment: 'right' } : { text: '' };
+    // All photos go in a 3-column grid under the text; rows may continue on the next page.
+    const cells = f.fotos.map(p => ({
+      stack: [
+        printableImage(p.data)
+          ? { image: p.data, fit: [150, 112] }
+          : { text: 'Foto tersimpan di aplikasi, formatnya tidak dapat dicetak.', fontSize: 8.5, color: C.muted },
+        ...(p.sumber === 'galeri' ? [{ text: 'Dari galeri', fontSize: 8, color: C.muted, margin: [0, 2, 0, 0] }] : []),
+      ],
+    }));
+    const photoRows: any[] = [];
+    for (let i = 0; i < cells.length; i += 3) {
+      const row: any[] = cells.slice(i, i + 3);
+      while (row.length < 3) row.push({ text: '' });
+      photoRows.push([{ text: '', fillColor: tone.soft }, { columns: row.map(c => ({ ...c, width: '*' })), columnGap: 6, margin: [0, 0, 0, 4], fillColor: tone.soft }]);
+    }
     return {
-      unbreakable: true,
       // Each finding sits on a tint of its severity colour, separated by a white gap. The tint is set per
       // cell, not through layout.fillColor, which would also paint over the nested number badge.
-      table: { widths: [BADGE_WIDTH, '*', 150], body: [[
+      table: { widths: [BADGE_WIDTH, '*'], dontBreakRows: true, body: [[
         { ...numberBadge(f.no, tone.fill, tone.onFill), fillColor: tone.soft },
         { stack: body, fillColor: tone.soft },
-        { ...photo, fillColor: tone.soft },
-      ]] },
+      ], ...photoRows] },
       layout: {
         hLineWidth: () => 0, vLineWidth: () => 0,
-        paddingLeft: () => 6, paddingRight: (i: number) => (i === 2 ? 6 : 0), paddingTop: () => 8, paddingBottom: () => 8,
+        paddingLeft: () => 6, paddingRight: (i: number) => (i === 1 ? 6 : 0),
+        paddingTop: (row: number) => (row === 0 ? 8 : 0), paddingBottom: (row: number, node: any) => (row === node.table.body.length - 1 ? 8 : 0),
       },
       margin: [0, 0, 0, 6],
     };
