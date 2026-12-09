@@ -4,6 +4,9 @@ import prisma from '../config/database';
 import { taskScope } from '../lib/accessScope';
 import { haversineMeters } from '../../../shared/geo';
 import { QC_THRESHOLDS, reviewFlags } from '../lib/qcReview';
+import { normalizeBreaks, pausedMs, routeSummary, subtractPauses, type PauseInterval } from '../../../shared/pause';
+import { parseRoute } from '../../../shared/route';
+import { gpsGaps as computeGpsGaps } from '../lib/telemetry';
 import type { AuthRequest } from '../types/http';
 import { resolveTugasStatus } from '../utils/tugasStatus';
 
@@ -59,6 +62,39 @@ export const getQcSummary = async (req: AuthRequest, res: Response) => {
       return Math.max(Number(row.longest ?? 0), (row.first.getTime() - startMs) / 1000, (endMs - row.last.getTime()) / 1000);
     };
 
+    // Sesi yang punya jeda: satu query untuk semua jeda, lalu celah GPS dihitung ulang tanpa rentang jeda.
+    const pauseRows = finished.length
+      ? await prisma.trackingPause.findMany({ where: { trackingId: { in: finished.map(t => t.id) } }, orderBy: { pausedAt: 'asc' }, select: { trackingId: true, pausedAt: true, resumedAt: true } })
+      : [];
+    const pausesByTracking = new Map<number, PauseInterval[]>();
+    for (const row of pauseRows) {
+      const list = pausesByTracking.get(row.trackingId) ?? [];
+      list.push({ pausedAt: row.pausedAt.getTime(), resumedAt: row.resumedAt?.getTime() ?? null });
+      pausesByTracking.set(row.trackingId, list);
+    }
+    const pausedIds = [...pausesByTracking.keys()];
+    const [pausedSamples, pausedRoutes] = pausedIds.length
+      ? await Promise.all([
+        prisma.trackingSample.findMany({ where: { trackingId: { in: pausedIds }, quality: { not: 'before_start' } }, orderBy: { capturedAt: 'asc' }, select: { trackingId: true, capturedAt: true } }),
+        prisma.tracking.findMany({ where: { id: { in: pausedIds } }, select: { id: true, routePath: true, routeBreaks: true } }),
+      ])
+      : [[], []];
+    const sampleTimes = new Map<number, Date[]>();
+    for (const s of pausedSamples) sampleTimes.set(s.trackingId, [...(sampleTimes.get(s.trackingId) ?? []), s.capturedAt]);
+    const routes = new Map(pausedRoutes.map(r => [r.id, r]));
+    const pauseInfo = (t: (typeof finished)[number]) => {
+      const pauses = pausesByTracking.get(t.id);
+      if (!pauses) return { pauseSkips: [], pausedTotalMs: 0, longestGapSec: null as number | null };
+      const startMs = (t.startTime ?? t.endTime!).getTime(), endMs = t.endTime!.getTime();
+      const gapsWithoutPause = subtractPauses(computeGpsGaps(sampleTimes.get(t.id) ?? [], t.startTime ?? t.endTime!, t.endTime!, 1), pauses, 1);
+      const longestGapSec = gapsWithoutPause.reduce((max, g) => Math.max(max, (g.to.getTime() - g.from.getTime()) / 1000), 0);
+      const stored = routes.get(t.id);
+      const route = (stored?.routePath ? parseRoute(stored.routePath) : null) ?? [];
+      const breaks = normalizeBreaks(stored?.routeBreaks, route.length) ?? [];
+      const pauseSkips = routeSummary(route, breaks, pauses).skips.map(s => ({ distanceM: s.distanceM, speedKmh: s.speedKmh }));
+      return { pauseSkips, pausedTotalMs: pausedMs(pauses, startMs, endMs), longestGapSec };
+    };
+
     const counts: Record<string, number> = {};
     const petugas = new Map<number, { id: number; nama: string; nipp: string; total: number; terlaksana: number; missed: number; rejected: number; flagged: number; laporan: number }>();
     const flagged = [];
@@ -74,11 +110,13 @@ export const getQcSummary = async (req: AuthRequest, res: Response) => {
 
       const tr = t.tracking[0];
       if (!tr?.endTime) continue;
+      const pause = pauseInfo(tr);
       const flags = reviewFlags({
         start: { lat: t.startPointLat, lng: t.startPointLong }, end: { lat: t.endPointLat, lng: t.endPointLong },
         durasiSec: tr.durasi, stopLat: tr.endLat, stopLng: tr.endLong,
         earlyStopReason: tr.earlyStopReason, forcedStopAt: tr.forcedStopAt,
-        speedEventCount: tr._count.speedEvents, longestGapSec: longestGapSec(tr),
+        speedEventCount: tr._count.speedEvents, longestGapSec: pause.longestGapSec ?? longestGapSec(tr),
+        pauseSkips: pause.pauseSkips, pausedTotalMs: pause.pausedTotalMs,
       });
       if (!flags.length) continue;
       p.flagged++;

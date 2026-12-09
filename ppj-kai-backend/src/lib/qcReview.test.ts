@@ -7,6 +7,7 @@ const base: ReviewInput = {
   start: { lat: -7.802037, lng: 110.000797 }, end: { lat: -7.862278, lng: 110.041092 },
   durasiSec: 2 * 3600, stopLat: -7.862278, stopLng: 110.041092,
   earlyStopReason: null, forcedStopAt: null, speedEventCount: 0, longestGapSec: 0,
+  pauseSkips: [], pausedTotalMs: 0,
 };
 
 test('patroli wajar tidak ditandai', () => {
@@ -38,4 +39,29 @@ test('berhenti jauh dari titik akhir ditandai, kecuali sudah memberi alasan berh
 
 test('sesi tanpa durasi tidak ditandai singkat', () => {
   assert.deepEqual(reviewFlags({ ...base, durasiSec: null }), []);
+});
+
+test('S1: pindah jauh saat jeda dengan kecepatan jalan hanya memberi tanda pindah_saat_jeda', () => {
+  const flags = reviewFlags({ ...base, pauseSkips: [{ distanceM: 3000, speedKmh: 4 }], pausedTotalMs: 45 * 60_000 });
+  assert.ok(flags.includes('pindah_saat_jeda'));
+  assert.ok(!flags.includes('pindah_cepat_saat_jeda'));
+  assert.ok(!flags.includes('gps_hilang'));
+  assert.ok(!flags.includes('kecepatan_tinggi'));
+});
+
+test('S2: pindah cepat saat jeda ditandai anomali', () => {
+  const flags = reviewFlags({ ...base, pauseSkips: [{ distanceM: 3000, speedKmh: 30 }] });
+  assert.ok(flags.includes('pindah_saat_jeda'));
+  assert.ok(flags.includes('pindah_cepat_saat_jeda'));
+  assert.ok(!reviewFlags({ ...base, pauseSkips: [{ distanceM: 3000, speedKmh: null }] }).includes('pindah_cepat_saat_jeda'));
+});
+
+test('S3: pindah di bawah 200 m tidak memberi tanda jeda', () => {
+  assert.deepEqual(reviewFlags({ ...base, pauseSkips: [{ distanceM: 150, speedKmh: 50 }] }), []);
+  assert.deepEqual(reviewFlags({ ...base, pauseSkips: [{ distanceM: 200, speedKmh: 50 }] }), []);
+});
+
+test('total jeda 120 menit atau lebih ditandai jeda_lama', () => {
+  assert.ok(reviewFlags({ ...base, pausedTotalMs: 120 * 60_000 }).includes('jeda_lama'));
+  assert.ok(!reviewFlags({ ...base, pausedTotalMs: 120 * 60_000 - 1 }).includes('jeda_lama'));
 });

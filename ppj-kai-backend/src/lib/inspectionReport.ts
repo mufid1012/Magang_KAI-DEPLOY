@@ -14,6 +14,7 @@
  */
 import { formatDuration } from '../../../shared/display';
 import { haversineMeters } from '../../../shared/geo';
+import { normalizeBreaks, routeSummary, type PauseInterval } from '../../../shared/pause';
 import { parseRoute } from '../../../shared/route';
 import { TELEMETRY } from '../../../shared/telemetry';
 import type { LatLng } from './staticMap';
@@ -97,8 +98,12 @@ export interface ReportInput {
     averageKmh: number | null;
     /** Periods with no GPS sample received (screen off, app closed, no signal). */
     gpsGaps?: { from: Date; to: Date }[];
+    /** Pauses chosen by the PPJ (rain, lightning), oldest first. */
+    pauses: { pausedAt: Date; resumedAt: Date | null; reason: string }[];
   };
   route: LatLng[];
+  /** Indices of `route` points that begin a new segment after a pause. */
+  routeBreaks: number[];
   map: { image: string | null; note: string | null };
   findings: ReportFinding[];
   speedEvents: ReportSpeedEvent[];
@@ -148,15 +153,30 @@ export function routeLengthKm(route: LatLng[]): number {
  * GPS trail for the report. The stop request always appends the stop position, so a stored
  * route of one point means no trail was recorded; the map then shows markers only, never a guessed line.
  */
-export function reportRoute(tracking: { routePath: string | null; startLat: number | null; startLong: number | null }): LatLng[] {
+export function reportRouteWithBreaks(tracking: { routePath: string | null; routeBreaks: unknown; startLat: number | null; startLong: number | null }): { route: LatLng[]; breaks: number[] } {
   const trail = (tracking.routePath ? parseRoute(tracking.routePath) : null) ?? [];
-  if (trail.length < 2) return [];
+  if (trail.length < 2) return { route: [], breaks: [] };
   const route: LatLng[] = [...trail];
+  let breaks = normalizeBreaks(tracking.routeBreaks, trail.length) ?? [];
   if (tracking.startLat !== null && tracking.startLong !== null
     && haversineMeters(tracking.startLat, tracking.startLong, route[0]![0], route[0]![1]) > 1) {
     route.unshift([tracking.startLat, tracking.startLong]);
+    breaks = breaks.map(b => b + 1);
   }
-  return route;
+  return { route, breaks };
+}
+
+export function reportRoute(tracking: { routePath: string | null; startLat: number | null; startLong: number | null }): LatLng[] {
+  return reportRouteWithBreaks({ ...tracking, routeBreaks: null }).route;
+}
+
+const pauseMs = (pauses: { pausedAt: Date; resumedAt: Date | null }[]): PauseInterval[] =>
+  pauses.map(p => ({ pausedAt: p.pausedAt.getTime(), resumedAt: p.resumedAt?.getTime() ?? null }));
+
+/** Recorded vs skipped (paused) distance of the report route. Without pauses recorded equals the full length. */
+function tripSummary(input: ReportInput) {
+  const breaks = normalizeBreaks(input.routeBreaks ?? [], input.route.length) ?? [];
+  return routeSummary(input.route, breaks, pauseMs(input.tracking?.pauses ?? []));
 }
 
 /** Distance along the route (km) to the route point nearest the given position. */
@@ -305,7 +325,7 @@ export function summarySentence(input: ReportInput): string {
   const n = input.findings.length;
   const darurat = input.findings.filter(f => f.emergency).length;
   const trip = [
-    input.route.length >= 2 ? `menempuh ${num(routeLengthKm(input.route))} km` : '',
+    input.route.length >= 2 ? `menempuh ${num(tripSummary(input).recordedM / 1000)} km` : '',
     t.durasi ? `dalam ${formatDuration(t.durasi)}` : '',
   ].filter(Boolean).join(' ') || 'menyelesaikan inspeksi';
   const findings = n === 0
@@ -341,6 +361,7 @@ function metrics(input: ReportInput) {
   const n = input.findings.length;
   const darurat = input.findings.filter(f => f.emergency).length;
   const hasRoute = input.route.length >= 2;
+  const trip = hasRoute ? tripSummary(input) : null;
   const cell = (title: string, value: string, note: string, valueColor: string = C.ink) => ({
     stack: [label(title), { text: value, fontSize: 15, bold: true, color: valueColor, margin: [0, 2, 0, 1] }, { text: note, fontSize: 8.5, color: C.muted }],
   });
@@ -349,7 +370,7 @@ function metrics(input: ReportInput) {
       widths: ['*', '*', '*', '*'],
       body: [[
         cell('Temuan', t ? String(n) : '-', !t ? 'belum ada sesi' : n === 0 ? 'tidak ada temuan' : darurat ? `${darurat} darurat` : 'tidak ada yang darurat', darurat ? C.danger : C.ink),
-        cell('Jarak tempuh', hasRoute ? `${num(routeLengthKm(input.route))} km` : '-', hasRoute ? `jejak GPS, ${input.route.length} titik` : 'jejak GPS tidak cukup'),
+        cell('Jarak tempuh', trip ? `${num(trip.recordedM / 1000)} km` : '-', trip ? (trip.skips.length ? `Tidak terekam saat jeda ${num(trip.skippedM / 1000)} km` : `jejak GPS, ${input.route.length} titik`) : 'jejak GPS tidak cukup'),
         cell('Durasi', t?.durasi ? formatDuration(t.durasi) : '-', t?.startTime ? `${fmtClock(t.startTime)} - ${fmtClock(t.endTime)} WIB` : 'belum dimulai'),
         cell('Kecepatan rata-rata', t?.averageKmh != null ? `${num(t.averageKmh, 1)} km/jam` : '-', t?.averageKmh != null ? 'segmen GPS valid' : 'data GPS belum cukup'),
       ]],
@@ -417,8 +438,48 @@ function mapSection(input: ReportInput) {
       margin: [0, 6, 0, 0],
     });
   }
+  if (input.map.image && (input.routeBreaks ?? []).length) {
+    blocks.push({ text: 'Garis abu-abu putus-putus: ruas saat inspeksi dijeda, tidak diinspeksi.', fontSize: 8.5, color: C.muted, margin: [0, 4, 0, 0] });
+  }
   if (input.map.note) blocks.push({ text: input.map.note, fontSize: 9, color: C.muted, margin: [0, 6, 0, 0] });
   return blocks;
+}
+
+function pausesSection(input: ReportInput) {
+  const pauses = input.tracking?.pauses ?? [];
+  const trip = tripSummary(input);
+  const closed = pauses.filter(p => p.resumedAt !== null);
+  const skipFor = (i: number) => (trip.skips.length === closed.length && pauses[i]!.resumedAt !== null ? trip.skips[closed.indexOf(pauses[i]!)] : undefined);
+  const total = pauses.reduce((sum, p) => sum + ((p.resumedAt ?? input.tracking?.endTime ?? p.pausedAt).getTime() - p.pausedAt.getTime()), 0);
+  const summary = trip.skips.length || trip.recordedM
+    ? `Terekam ${num(trip.recordedM / 1000)} km · Tidak terekam saat jeda ${num(trip.skippedM / 1000)} km (${pauses.length} jeda)`
+    : `${pauses.length} jeda`;
+  return [
+    { text: summary, bold: true, fontSize: 9.5, color: C.ink, margin: [0, 0, 0, 2] },
+    { text: `Total waktu jeda ${formatDuration(Math.round(total / 1000))}. Waktu jeda tidak dihitung dalam durasi inspeksi. Ruas saat jeda tidak diinspeksi.`, fontSize: 8.5, color: C.muted, margin: [0, 0, 0, 6] },
+    {
+      table: {
+        headerRows: 1,
+        widths: [24, '*', 60, '*', 80],
+        body: [
+          headerRow(['No', 'Mulai - lanjut', 'Durasi', 'Alasan', 'Jarak berpindah']),
+          ...pauses.map((p, i) => {
+            const skip = skipFor(i);
+            const end = p.resumedAt ?? input.tracking?.endTime ?? null;
+            return [
+              String(i + 1),
+              `${fmtClock(p.pausedAt)} - ${p.resumedAt ? fmtClock(p.resumedAt) : 'belum lanjut'} WIB`,
+              end ? formatDuration(Math.round((end.getTime() - p.pausedAt.getTime()) / 1000)) : '-',
+              p.reason,
+              skip ? `${Math.round(skip.distanceM).toLocaleString('id-ID')} m` : '-',
+            ];
+          }),
+        ],
+      },
+      layout: tableLayout,
+      fontSize: 9,
+    },
+  ];
 }
 
 function findingsSection(input: ReportInput) {
@@ -650,6 +711,7 @@ export function buildInspectionReport(raw: ReportInput): any {
       ...next('Identitas tugas', [identity(input)]),
       ...next('Rencana dan realisasi', [planVsActual(input)]),
       ...next('Peta jalur inspeksi', mapSection(input)),
+      ...((input.tracking?.pauses ?? []).length ? next('Jeda inspeksi', pausesSection(input)) : []),
       ...next('Temuan', findingsSection(input)),
       ...next('Kecepatan dan kualitas data GPS', telemetrySection(input)),
       ...next('Verifikasi dan pengesahan', signOff(input)),
