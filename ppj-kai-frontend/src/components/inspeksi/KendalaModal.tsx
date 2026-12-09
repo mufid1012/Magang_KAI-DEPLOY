@@ -1,25 +1,29 @@
 'use client';
 import { useState } from 'react';
 import { KENDALA_REASONS } from '../../../../shared/display';
+import PhotoPicker from './PhotoPicker';
+import type { DraftPhoto } from '../../lib/laporanPhotos';
 
 const MAX_NOTE = 500;
 
 /** PPJ reports a problem with themselves or their device (not a track finding) to their manager. */
-export default function KendalaModal({ open, onClose, onSubmit }: {
+export default function KendalaModal({ open, onClose, onSubmit, progress }: {
   open: boolean;
   onClose: () => void;
-  onSubmit: (reason: string, note: string) => Promise<boolean>;
+  onSubmit: (reason: string, note: string, photos: DraftPhoto[]) => Promise<boolean>;
+  progress?: { i: number; n: number } | null;
 }) {
   const [reason, setReason] = useState<string>('');
   const [note, setNote] = useState('');
+  const [photos, setPhotos] = useState<DraftPhoto[]>([]);
   const [sending, setSending] = useState(false);
   if (!open) return null;
 
-  const close = () => { setReason(''); setNote(''); onClose(); };
+  const close = () => { setReason(''); setNote(''); setPhotos([]); onClose(); };
   const submit = async () => {
     if (!reason || sending) return;
     setSending(true);
-    try { if (await onSubmit(reason, note.trim())) close(); }
+    try { if (await onSubmit(reason, note.trim(), photos)) close(); }
     finally { setSending(false); }
   };
 
@@ -49,12 +53,13 @@ export default function KendalaModal({ open, onClose, onSubmit }: {
               className="bg-surface-container-low border-outline-variant rounded-lg font-body-md text-on-surface focus:ring-2 focus:ring-primary p-sm min-h-[80px] resize-none" />
             <span className="text-[11px] text-on-surface-variant self-end">{note.length}/{MAX_NOTE}</span>
           </div>
+          <PhotoPicker photos={photos} onChange={setPhotos} facingMode="environment" tone="orange" />
         </div>
         <div className="p-md bg-surface-container-lowest border-t border-surface-variant flex gap-md">
           <button onClick={close} className="flex-1 py-3 rounded-xl border border-outline text-on-surface font-label-sm hover:bg-surface-container-low">Batal</button>
           <button onClick={submit} disabled={!reason || sending} className="flex-[2] py-3 rounded-xl bg-orange-500 text-white font-label-sm flex items-center justify-center gap-sm shadow-sm disabled:opacity-60">
             <span className="material-symbols-outlined" style={{ fontVariationSettings: "'FILL' 1" }}>send</span>
-            {sending ? 'Mengirim...' : 'Kirim Kendala'}
+            {sending ? (progress ? `Mengunggah foto ${progress.i} dari ${progress.n}…` : 'Mengirim...') : 'Kirim Kendala'}
           </button>
         </div>
       </div>

@@ -6,6 +6,8 @@ import { TELEMETRY, type SpeedState } from '../../../../../shared/telemetry';
 import { TelemetryCard, type TelemetryHandle } from '../../../components/TelemetryCard';
 import ActionMenu from '../../../components/inspeksi/ActionMenu';
 import KendalaModal from '../../../components/inspeksi/KendalaModal';
+import PhotoPicker from '../../../components/inspeksi/PhotoPicker';
+import { uploadPending, type DraftPhoto } from '../../../lib/laporanPhotos';
 import SignaturePad from '../../../components/common/SignaturePad';
 import { useBackgroundGap } from '../../../hooks/useBackgroundGap';
 import { showConfirm } from '../../../lib/confirm';
@@ -98,7 +100,10 @@ export default function TrackingPage() {
   const [jenisTemuan, setJenisTemuan] = useState('');
   const [deskripsi, setDeskripsi] = useState('');
   const [isSubmittingLaporan, setIsSubmittingLaporan] = useState(false);
-  const [emergencyPhoto, setEmergencyPhoto] = useState<string | null>(null);
+  const [emergencyPhotos, setEmergencyPhotos] = useState<DraftPhoto[]>([]);
+  const [unsentPhotos, setUnsentPhotos] = useState<{ laporanId: number; photos: DraftPhoto[] }[]>([]);
+  const [uploadProgress, setUploadProgress] = useState<{ i: number; n: number } | null>(null);
+  const [retrying, setRetrying] = useState(false);
 
   // Dynamic emergency categories from API
   const [emergencyCategories, setEmergencyCategories] = useState<{ key: string; icon: string; label: string; color: string }[]>([
@@ -120,7 +125,7 @@ export default function TrackingPage() {
 
   const { active: cameraActive, videoRef: videoRef, open: openCamera, stop: stopCamera, capture: capturePhoto } = useCamera('user', (photo) => setSelfie(photo), () => setGalleryHint(true));
 
-  const { active: emergencyCameraActive, videoRef: emergencyVideoRef, open: openEmergencyCamera, stop: stopEmergencyCamera, capture: captureEmergencyPhoto } = useCamera('environment', (photo) => setEmergencyPhoto(photo.data));
+
 
   const { active: endCameraActive, videoRef: endVideoRef, open: openEndCamera, stop: stopEndCamera, capture: captureEndPhoto } = useCamera('user', (photo) => setEndSelfie(photo), () => setEndGalleryHint(true));
 
@@ -341,49 +346,80 @@ export default function TrackingPage() {
     }
   };
 
+  /** Create laporan with the first photo, then upload the rest one by one. Returns false only if the laporan itself failed. */
+  const submitLaporanWithPhotos = async (body: Record<string, unknown>, photos: DraftPhoto[]): Promise<boolean> => {
+    let laporanId: number;
+    const first = photos[0];
+    try {
+      const res = await api.post('/laporan', { ...body, fotoUrl: first?.data ?? '', ...(first ? { fotoSumber: first.sumber } : {}) });
+      laporanId = res.data.data.id;
+    } catch (err) {
+      const message = axios.isAxiosError<{ message?: string }>(err) ? err.response?.data?.message : undefined;
+      showToast(message || 'Gagal mengirim laporan.', 'error');
+      return false;
+    }
+    const drafts = photos.map((p, i) => (i === 0 ? { ...p, status: 'done' as const } : p));
+    if (drafts.length > 1) {
+      const total = drafts.length - 1;
+      const track = (list: DraftPhoto[]) => setUploadProgress({ i: Math.min(total, list.slice(1).filter(p => p.status === 'done').length + 1), n: total });
+      track(drafts);
+      const result = await uploadPending(drafts, (p) => api.post(`/laporan/${laporanId}/foto`, { foto: p.data, sumber: p.sumber, clientId: p.clientId }).then(() => undefined), track);
+      setUploadProgress(null);
+      if (result.closed) showToast('Inspeksi sudah ditutup, foto tidak bisa ditambahkan.', 'warning');
+      else if (result.photos.some(p => p.status !== 'done')) {
+        setUnsentPhotos(prev => [...prev, { laporanId, photos: result.photos }]);
+        showToast('Laporan terkirim, tetapi ada foto yang belum terkirim. Tekan "Coba lagi".', 'warning');
+      }
+    }
+    return true;
+  };
+
+  const retryUnsent = async (laporanId: number) => {
+    const entry = unsentPhotos.find(u => u.laporanId === laporanId);
+    if (!entry || retrying) return;
+    setRetrying(true);
+    const update = (list: DraftPhoto[]) => setUnsentPhotos(prev => prev.map(u => (u.laporanId === laporanId ? { ...u, photos: list } : u)));
+    try {
+      const result = await uploadPending(entry.photos, (p) => api.post(`/laporan/${laporanId}/foto`, { foto: p.data, sumber: p.sumber, clientId: p.clientId }).then(() => undefined), update);
+      if (result.closed) {
+        showToast('Inspeksi sudah ditutup, foto tidak bisa ditambahkan.', 'warning');
+        setUnsentPhotos(prev => prev.filter(u => u.laporanId !== laporanId));
+      } else if (result.photos.every(p => p.status === 'done')) {
+        showToast('Semua foto laporan terkirim.', 'success');
+        setUnsentPhotos(prev => prev.filter(u => u.laporanId !== laporanId));
+      } else showToast('Sebagian foto masih gagal terkirim.', 'error');
+    } finally { setRetrying(false); }
+  };
+
   const handleKirimLaporan = async () => {
     if (!trackingId || !gpsPos) { showToast('Tracking belum aktif atau GPS belum tersedia.', 'warning'); return; }
     if (!jenisTemuan) { showToast('Pilih kategori kendala terlebih dahulu.', 'warning'); return; }
+    if (isSubmittingLaporan) return;
+    setIsSubmittingLaporan(true);
     try {
-      setIsSubmittingLaporan(true);
-      await api.post(`/laporan`, {
-        trackingId,
-        jenisTemuan,
-        deskripsi,
-        lat: gpsPos.lat,
-        lng: gpsPos.lng,
-        fotoUrl: emergencyPhoto || '',
-      });
-      showToast('Laporan berhasil dikirim!', 'success');
-      setIsEmergencyModalOpen(false);
-      setDeskripsi('');
-      setEmergencyPhoto(null);
-    } catch (err) {
-      console.error('Failed to send laporan', err);
-      const message = axios.isAxiosError<{ message?: string }>(err) ? err.response?.data?.message : undefined;
-      showToast(message || 'Gagal mengirim laporan darurat.', 'error');
+      const ok = await submitLaporanWithPhotos({ trackingId, jenisTemuan, deskripsi, lat: gpsPos.lat, lng: gpsPos.lng }, emergencyPhotos);
+      if (ok) {
+        showToast('Laporan berhasil dikirim!', 'success');
+        setIsEmergencyModalOpen(false);
+        setDeskripsi('');
+        setEmergencyPhotos([]);
+      }
     } finally { setIsSubmittingLaporan(false); }
   };
 
-  const handleKirimKendala = async (reason: string, note: string): Promise<boolean> => {
+  const handleKirimKendala = async (reason: string, note: string, photos: DraftPhoto[]): Promise<boolean> => {
     if (!trackingId || !tugas) { showToast('Tracking belum aktif.', 'warning'); return false; }
     // Without a GPS fix, report the task start point and say so, like the emergency report does.
     const approx = !gpsPos;
-    try {
-      await api.post('/laporan', {
-        trackingId,
-        jenisTemuan: KENDALA_PPJ_KEY,
-        deskripsi: `${reason}${note ? `: ${note}` : ''}${approx ? ' (lokasi perkiraan: titik awal tugas, GPS belum tersedia)' : ''}`,
-        lat: gpsPos?.lat ?? tugas.startPointLat,
-        lng: gpsPos?.lng ?? tugas.startPointLong,
-      });
-      showToast('Kendala dikirim ke pengelola.', 'success');
-      return true;
-    } catch (err) {
-      const message = axios.isAxiosError<{ message?: string }>(err) ? err.response?.data?.message : undefined;
-      showToast(message || 'Gagal mengirim kendala.', 'error');
-      return false;
-    }
+    const ok = await submitLaporanWithPhotos({
+      trackingId,
+      jenisTemuan: KENDALA_PPJ_KEY,
+      deskripsi: `${reason}${note ? `: ${note}` : ''}${approx ? ' (lokasi perkiraan: titik awal tugas, GPS belum tersedia)' : ''}`,
+      lat: gpsPos?.lat ?? tugas.startPointLat,
+      lng: gpsPos?.lng ?? tugas.startPointLong,
+    }, photos);
+    if (ok) showToast('Kendala dikirim ke pengelola.', 'success');
+    return ok;
   };
 
   const handleSendNearbyWarning = async () => {
@@ -767,7 +803,7 @@ export default function TrackingPage() {
               sendingAlert={sendingWarning}
               gpsReady={!!gpsPos}
             />
-            <KendalaModal open={isKendalaOpen} onClose={() => setIsKendalaOpen(false)} onSubmit={handleKirimKendala} />
+            <KendalaModal open={isKendalaOpen} onClose={() => setIsKendalaOpen(false)} onSubmit={handleKirimKendala} progress={uploadProgress} />
 
             {/* Active Tracking Panel */}
             <div className="fixed bottom-0 left-0 w-full px-container-padding pb-container-padding z-40 pointer-events-auto">
@@ -875,6 +911,21 @@ export default function TrackingPage() {
         </div>
       )}
 
+      {/* Foto laporan yang belum terkirim */}
+      {unsentPhotos.filter(u => u.photos.some(p => p.status !== 'done')).map(u => {
+        const left = u.photos.filter(p => p.status !== 'done').length;
+        return (
+          <div key={u.laporanId} className="fixed bottom-24 left-0 right-0 z-[55] px-md pointer-events-none flex justify-center">
+            <div className="pointer-events-auto bg-amber-50 border border-amber-400 rounded-xl shadow-lg p-sm flex items-center gap-sm max-w-lg w-full">
+              <span className="text-[13px] text-on-surface flex-1">{left} foto laporan belum terkirim.</span>
+              <button onClick={() => retryUnsent(u.laporanId)} disabled={retrying} className="px-md py-xs rounded-lg bg-amber-500 text-white font-label-sm disabled:opacity-60">
+                {retrying ? 'Mengirim...' : 'Coba lagi'}
+              </button>
+            </div>
+          </div>
+        );
+      })}
+
       {/* Emergency Modal */}
       {isEmergencyModalOpen && (
         <div className="fixed inset-0 z-[60] bg-on-surface/50 backdrop-blur-sm flex flex-col items-center justify-end md:justify-center p-0 md:p-container-padding pointer-events-auto">
@@ -883,7 +934,7 @@ export default function TrackingPage() {
               <h3 className="font-h3 text-h3 text-on-error flex items-center gap-sm">
                 <span className="material-symbols-outlined" style={{ fontVariationSettings: "'FILL' 1" }}>warning</span> Lapor Kendala Darurat
               </h3>
-              <button onClick={() => { setIsEmergencyModalOpen(false); stopEmergencyCamera(); setEmergencyPhoto(null); }} className="text-on-error/80 hover:text-on-error"><span className="material-symbols-outlined">close</span></button>
+              <button onClick={() => { setIsEmergencyModalOpen(false); setEmergencyPhotos([]); }} className="text-on-error/80 hover:text-on-error"><span className="material-symbols-outlined">close</span></button>
             </div>
             <div className="p-md flex flex-col gap-md max-h-[60vh] overflow-y-auto">
               <div className="flex flex-col gap-xs">
@@ -904,37 +955,7 @@ export default function TrackingPage() {
               </div>
 
               {/* Photo Section */}
-              <div className="flex flex-col gap-xs">
-                <label className="font-label-sm text-label-sm text-on-surface-variant uppercase">Foto Kondisi Darurat</label>
-                {emergencyCameraActive ? (
-                  <div className="relative w-full aspect-video bg-black rounded-xl overflow-hidden">
-                    <video ref={emergencyVideoRef} autoPlay playsInline muted className="w-full h-full object-cover" />
-                    <div className="absolute bottom-3 left-0 right-0 flex justify-center gap-md">
-                      <button onClick={captureEmergencyPhoto} className="w-14 h-14 bg-error rounded-full border-4 border-white shadow-lg flex items-center justify-center active:scale-90 transition-transform">
-                        <span className="material-symbols-outlined text-white text-[28px]">photo_camera</span>
-                      </button>
-                      <button onClick={stopEmergencyCamera} className="w-10 h-10 bg-surface/80 backdrop-blur rounded-full flex items-center justify-center self-center">
-                        <span className="material-symbols-outlined text-error text-[20px]">close</span>
-                      </button>
-                    </div>
-                  </div>
-                ) : emergencyPhoto ? (
-                  <div className="relative w-full aspect-video rounded-xl overflow-hidden border border-outline-variant">
-                    <img src={emergencyPhoto} alt="Foto darurat" className="w-full h-full object-cover" />
-                    <button onClick={() => { setEmergencyPhoto(null); openEmergencyCamera(); }} className="absolute top-2 right-2 bg-surface/80 backdrop-blur-sm rounded-full p-1.5 flex items-center gap-1">
-                      <span className="material-symbols-outlined text-error text-[18px]">refresh</span>
-                    </button>
-                    <div className="absolute bottom-0 left-0 right-0 bg-black/40 backdrop-blur-sm p-xs text-center">
-                      <span className="text-white font-label-sm text-[10px]">📍 {gpsPos ? `${gpsPos.lat.toFixed(5)}, ${gpsPos.lng.toFixed(5)}` : 'GPS tidak tersedia'}</span>
-                    </div>
-                  </div>
-                ) : (
-                  <button onClick={openEmergencyCamera} className="w-full h-24 rounded-xl border-2 border-dashed border-error/40 bg-error-container/10 flex flex-col items-center justify-center text-error hover:bg-error-container/20 transition-colors cursor-pointer gap-1">
-                    <span className="material-symbols-outlined text-[32px]">add_a_photo</span>
-                    <span className="font-label-sm text-label-sm">Ambil Foto Kondisi</span>
-                  </button>
-                )}
-              </div>
+              <PhotoPicker photos={emergencyPhotos} onChange={setEmergencyPhotos} facingMode="environment" tone="error" />
             </div>
             <div className="p-md bg-surface-container-lowest border-t border-surface-variant flex gap-md">
               <button onClick={() => setIsEmergencyModalOpen(false)} className="flex-1 py-3 rounded-xl border border-outline text-on-surface font-label-sm hover:bg-surface-container-low">Batal</button>
@@ -1085,12 +1106,11 @@ export default function TrackingPage() {
                 Batal
               </button>
               <button
-                onClick={() => {
-                  if (testMode) {
-                    handleStopTracking();
-                    return;
-                  }
-                  if (endSelfie?.data && ttdPetugas) handleStopTracking();
+                onClick={async () => {
+                  if (!testMode && !(endSelfie?.data && ttdPetugas)) return;
+                  const unsent = unsentPhotos.flatMap(u => u.photos).filter(p => p.status !== 'done').length;
+                  if (unsent > 0 && !(await showConfirm(`Masih ada ${unsent} foto laporan yang belum terkirim. Tetap selesaikan inspeksi?`))) return;
+                  handleStopTracking();
                 }}
                 disabled={(!testMode && (!endSelfie?.data || !withinEndGeofence || !ttdPetugas)) || isStopping}
                 className="flex-[2] py-3 rounded-xl bg-error text-on-error font-label-sm flex items-center justify-center gap-sm shadow-sm disabled:opacity-50"
