@@ -78,6 +78,11 @@ test('real MySQL: laporan with 12 photos uploaded one by one, idempotent, closed
     const closed = await json(await request(`/laporan/${laporan.id}/foto`, 'POST', { foto: PHOTO, sumber: 'kamera', clientId: 'client-late1' }), 409);
     assert.equal(closed.code, 'LAPORAN_CLOSED');
     assert.equal(await prisma.laporanFoto.count({ where: { laporanId: laporan.id } }), 11);
+
+    // A force-stopped session reports its own code so the phone stops retrying.
+    await prisma.tracking.update({ where: { id: tracking.id }, data: { forcedStopAt: new Date(), forcedStopBy: admin.id, forcedStopReason: 'uji henti paksa' } });
+    const forced = await json(await request(`/laporan/${laporan.id}/foto`, 'POST', { foto: PHOTO, sumber: 'kamera', clientId: 'client-late2' }), 409);
+    assert.equal(forced.code, 'TRACKING_FORCE_STOPPED');
   } finally {
     if (tugasId) {
       await prisma.tracking.deleteMany({ where: { tugasId } });
