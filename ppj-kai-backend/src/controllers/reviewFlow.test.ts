@@ -56,6 +56,7 @@ test('normal stop outside the end geofence needs a reason, and keeps it', async 
       findFirst: async () => ({ id: 40, startTime: new Date(), telemetryState: null, telemetryTest: false, positionCapturedAt: null, telemetryLoss: 0 }),
       updateMany: async (args: any) => { stored = args.data; return { count: 1 }; },
     },
+    trackingPause: { findMany: async () => [], findFirst: async () => null },
     laporan: { count: async () => 0 },
     tugasPpj: { updateMany: async () => ({ count: 1 }) },
   }));

@@ -152,6 +152,9 @@ model Tracking {
   sentWarnings       WarningAlert[]     @relation("WarningSender")
   telemetrySamples   TrackingSample[]
   speedEvents        SpeedEvent[]
+  pauses             TrackingPause[]
+  // Indeks routePath yang memulai segmen baru setelah jeda; null = tanpa jeda.
+  routeBreaks        Json?              @map("route_breaks")
   telemetryState     Json?              @map("telemetry_state")
   telemetryTest      Boolean            @default(false) @map("telemetry_test")
   telemetryLoss      Int                @default(0) @map("telemetry_loss")
@@ -161,6 +164,23 @@ model Tracking {
   updatedAt          DateTime           @updatedAt @map("updated_at")
 
   @@map("tracking")
+}
+
+model TrackingPause {
+  id         Int       @id @default(autoincrement())
+  trackingId Int       @map("tracking_id")
+  pausedAt   DateTime  @map("paused_at")
+  resumedAt  DateTime? @map("resumed_at")
+  reason     String    @db.VarChar(100)
+  note       String?   @db.VarChar(500)
+  pauseLat   Float?    @map("pause_lat")
+  pauseLng   Float?    @map("pause_lng")
+  resumeLat  Float?    @map("resume_lat")
+  resumeLng  Float?    @map("resume_lng")
+  tracking   Tracking  @relation(fields: [trackingId], references: [id], onDelete: Cascade)
+  createdAt  DateTime  @default(now()) @map("created_at")
+  @@index([trackingId, resumedAt])
+  @@map("tracking_pause")
 }
 
 model TrackingSample {

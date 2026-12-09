@@ -97,6 +97,7 @@ test('bypass stop records the end photo source', async () => {
       updateMany: async (args: any) => { updates.push(args); return { count: 1 }; },
     },
     trackingSample: { findMany: async () => [] },
+    trackingPause: { findMany: async () => [], findFirst: async () => null },
     speedEvent: { updateMany: async () => ({ count: 0 }) },
     laporan: { count: async () => 0 },
     tugasPpj: { updateMany: async () => ({ count: 1 }) },

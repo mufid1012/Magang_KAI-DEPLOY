@@ -6,7 +6,8 @@ export function compactRoute(points: RoutePoint[], limit = MAX_STORED_ROUTE_POIN
   if (limit < 2) throw new Error('A route needs at least two endpoints');
   return Array.from({ length: limit }, (_, i) => points[Math.round(i * (points.length - 1) / (limit - 1))]!);
 }
-export function parseRoute(value: unknown): RoutePoint[] | null {
+/** `limit = Infinity` keeps every point, e.g. so device break indexes still match before compacting. */
+export function parseRoute(value: unknown, limit = MAX_STORED_ROUTE_POINTS): RoutePoint[] | null {
   let input = value;
   if (typeof input === 'string') { try { input = JSON.parse(input); } catch { return null; } }
   if (!Array.isArray(input) || input.length > 200_000) return null;
@@ -17,5 +18,5 @@ export function parseRoute(value: unknown): RoutePoint[] | null {
     if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat)>90 || Math.abs(lng)>180) return null;
     points.push([lat,lng]);
   }
-  return compactRoute(points);
+  return compactRoute(points, limit);
 }

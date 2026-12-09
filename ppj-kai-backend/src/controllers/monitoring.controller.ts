@@ -338,6 +338,7 @@ export const getLivePositions = async (req: AuthRequest, res: Response) => {
         endLong: true,
         updatedAt: true,
         telemetryState: true, telemetryTest: true, positionCapturedAt: true, positionAccuracy: true, telemetryLoss: true,
+        pauses: { where: { resumedAt: null }, orderBy: { pausedAt: 'desc' }, take: 1, select: { pausedAt: true, reason: true } },
         tugas: {
           select: {
             id: true,
@@ -360,6 +361,8 @@ export const getLivePositions = async (req: AuthRequest, res: Response) => {
         updatedAt: t.updatedAt,
         ...speedSummary(t.telemetryState as unknown as SpeedState, Date.now(), t.telemetryTest, t.telemetryLoss),
         positionCapturedAt: t.positionCapturedAt?.getTime() ?? null, accuracy: t.positionAccuracy,
+        // Paused PPJ: the dashboard shows "Dijeda" instead of "no signal".
+        pause: t.pauses[0] ? { since: t.pauses[0].pausedAt.toISOString(), reason: t.pauses[0].reason } : null,
       }));
 
     return res.json({ success: true, data });

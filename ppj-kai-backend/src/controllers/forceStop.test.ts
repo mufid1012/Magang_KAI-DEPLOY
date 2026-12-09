@@ -17,7 +17,7 @@ const response = () => ({
 } as any);
 const request = (body: any = { reason: 'HP petugas mati sejak 10.15' }, user = { id: 9, role: 'kupt' }) => ({ params: { id: '40' }, user, body } as any);
 
-function tx(options: { tracking?: any; trackingCount?: number; taskCount?: number } = {}) {
+function tx(options: { tracking?: any; trackingCount?: number; taskCount?: number; pauses?: any[] } = {}) {
   const writes: any = {};
   const client = {
     $queryRaw: async () => [],
@@ -30,6 +30,11 @@ function tx(options: { tracking?: any; trackingCount?: number; taskCount?: numbe
     trackingSample: {
       findMany: async () => [{ latitude: -7.8, longitude: 110.0 }, { latitude: -7.81, longitude: 110.01 }],
       findFirst: async () => ({ capturedAt: new Date('2026-11-15T02:30:00Z'), latitude: -7.81, longitude: 110.01 }),
+    },
+    trackingPause: {
+      findMany: async () => options.pauses ?? [],
+      findFirst: async () => (options.pauses ?? []).find(p => p.resumedAt === null) ?? null,
+      update: async (args: any) => { writes.pauseClosed = args; return args.data; },
     },
     laporan: { count: async () => 1 },
     tugasPpj: { updateMany: async (args: any) => { writes.task = args; return { count: options.taskCount ?? 1 }; } },
@@ -71,6 +76,23 @@ test('force stop is scoped to the manager and closes the session from server GPS
   assert.deepEqual(writes.audit, { actorId: 9, action: 'tracking.force_stop', targetType: 'tracking', targetId: 40, detail: { reason: 'HP petugas mati sejak 10.15' } });
 });
 
+test('S6 force stop closes open pause and excludes it from durasi', async () => {
+  const writes = tx({ pauses: [{ id: 3, pausedAt: new Date('2026-11-15T01:30:00Z'), resumedAt: null }] });
+  const res = response();
+  await forceStopTracking(request(), res);
+  assert.equal(res.statusCode, 200);
+  // Closed at the session end (last sample), not when the manager pressed the button.
+  assert.deepEqual(writes.pauseClosed.where, { id: 3 });
+  assert.equal(writes.pauseClosed.data.resumedAt.toISOString(), '2026-11-15T02:30:00.000Z');
+  assert.equal(writes.tracking.data.durasi, 1800);
+
+  // A pause that began after the last sample closes at its own start, never earlier.
+  const later = tx({ pauses: [{ id: 4, pausedAt: new Date('2026-11-15T02:45:00Z'), resumedAt: null }] });
+  await forceStopTracking(request(), response());
+  assert.equal(later.pauseClosed.data.resumedAt.toISOString(), '2026-11-15T02:45:00.000Z');
+  assert.equal(later.tracking.data.durasi, 5400);
+});
+
 test('force stop of a session outside the manager scope or already finished is 404', async () => {
   tx({ tracking: null });
   const res = response();
@@ -105,6 +127,7 @@ test('normal stop without a device route keeps the trail the server received', a
       updateMany: async (args: any) => { writes.tracking = args; return { count: 1 }; },
     },
     trackingSample: { findMany: async () => [{ latitude: -7.8, longitude: 110.0 }, { latitude: -7.81, longitude: 110.01 }] },
+    trackingPause: { findMany: async () => [], findFirst: async () => null },
     laporan: { count: async () => 0 },
     tugasPpj: { updateMany: async () => ({ count: 1 }) },
   });

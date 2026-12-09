@@ -22,6 +22,7 @@ test('long GPS sessions retain endpoints, numeric storage and valid bounds',()=>
  const compact=compactRoute(source);assert.equal(compact.length,20000);assert.deepEqual(compact[0],source[0]);assert.deepEqual(compact.at(-1),source.at(-1));
  assert.deepEqual(parseRoute('[["-7","110"],[-7.1,110.1]]'),[[-7,110],[-7.1,110.1]]);
  for(const value of ['bad',[[NaN,110]],[[91,110]],[[null,110]],[[0,181]],[[0,0,1]]]) assert.equal(parseRoute(value),null);
+ assert.equal(parseRoute(source,Infinity)!.length,28800);assert.equal(parseRoute(source,3)!.length,3);
 });
 test('camera streams are stopped on close and when a late permission promise resolves',async()=>{
  const session=new CameraSession();let stopped=0;let resolve!:(stream:MediaStream)=>void;
