@@ -35,7 +35,7 @@ export function useGPS(enabled = true) {
     if (plugin) {
       try { const stale = sessionStorage.getItem(WATCHER_KEY); if (stale) { void plugin.removeWatcher({ id: stale }).catch(() => {}); remember(null); } } catch { /* storage blocked */ }
     }
-    if (!enabled) return;
+    if (!enabled) { setError(null); return; }
     if (plugin) {
       // Foreground service with a notification: Android keeps delivering fixes with the screen off.
       let disposed = false, watcherId: string | null = null;

@@ -15,7 +15,8 @@ const KEY = 'pause_queue_v1:http://api/:7:42';
 const t0 = Date.parse('2026-12-09T08:00:00Z');
 const pause = (at: number, reason = 'Hujan deras'): PauseAction => ({ type: 'pause', at, reason });
 const resume = (at: number): PauseAction => ({ type: 'resume', at });
-const forceStopped = () => Object.assign(new Error('409'), { response: { status: 409, data: { code: 'TRACKING_FORCE_STOPPED' } } });
+const httpError = (status: number, code?: string) => Object.assign(new Error(String(status)), { response: { status, data: code ? { code } : {} } });
+const forceStopped = () => httpError(409, 'TRACKING_FORCE_STOPPED');
 
 test('queue sends in order', async () => {
   const storage = new MemoryStorage();
@@ -59,7 +60,41 @@ test('queue stops on force-stop', async () => {
   assert.equal(await q.flush(async () => { calls++; throw forceStopped(); }), 'closed');
   assert.equal(calls, 1);
   assert.deepEqual(q.actions, []);
+  assert.equal(q.closedByForceStop, true);
   assert.deepEqual(new PauseQueue(KEY, storage).actions, []);
+});
+
+test('queue closes on any 409', async () => {
+  const storage = new MemoryStorage();
+  const q = new PauseQueue(KEY, storage);
+  q.push(pause(t0)); q.push(resume(t0 + 1000));
+  let calls = 0;
+  assert.equal(await q.flush(async () => { calls++; throw httpError(409); }), 'closed');
+  assert.equal(calls, 1);
+  assert.deepEqual(q.actions, []);
+  assert.equal(q.closedByForceStop, false);
+  assert.deepEqual(new PauseQueue(KEY, storage).actions, []);
+});
+
+test('queue drops non-retryable 4xx and continues', async () => {
+  const q = new PauseQueue(KEY, new MemoryStorage());
+  q.push(pause(t0)); q.push(resume(t0 + 1000)); q.push(pause(t0 + 2000));
+  const sent: number[] = [];
+  const result = await q.flush(async a => { if (a.at === t0) throw httpError(400); sent.push(a.at); });
+  assert.equal(result, 'done');
+  assert.deepEqual(sent, [t0 + 1000, t0 + 2000], 'remaining actions still go in order');
+  assert.deepEqual(q.actions, []);
+});
+
+test('queue retries on 429', async () => {
+  for (const status of [429, 408, 500, 503]) {
+    const q = new PauseQueue(KEY, new MemoryStorage());
+    q.push(pause(t0)); q.push(resume(t0 + 1000));
+    let calls = 0;
+    assert.equal(await q.flush(async () => { calls++; throw httpError(status); }), 'retry', String(status));
+    assert.equal(calls, 1);
+    assert.deepEqual(q.actions.map(a => a.type), ['pause', 'resume']);
+  }
 });
 
 test('queue flushes once at a time', async () => {

@@ -19,10 +19,11 @@ function validAction(a: unknown): a is PauseAction {
   return x.type === 'pause' && typeof x.reason === 'string' && (x.note === undefined || typeof x.note === 'string');
 }
 
-function isForceStopped(err: unknown) {
-  const res = (err as { response?: { status?: number; data?: { code?: string } } } | null)?.response;
-  return res?.status === 409 && res.data?.code === FORCE_STOPPED;
+function httpResponse(err: unknown) {
+  return (err as { response?: { status?: number; data?: { code?: string } } } | null)?.response;
 }
+/** 4xx that can never succeed on replay (408 timeout and 429 rate limit can). */
+const permanent = (status: number) => status >= 400 && status < 500 && status !== 408 && status !== 429;
 
 /**
  * Pause/resume actions waiting for the server, kept in localStorage per API, account and tracking.
@@ -32,6 +33,8 @@ function isForceStopped(err: unknown) {
 export class PauseQueue {
   actions: PauseAction[] = [];
   storageError = false;
+  /** Set when a flush returned 'closed': true if the session was force-stopped by a manager. */
+  closedByForceStop = false;
   private flight: Promise<'done' | 'retry' | 'closed'> | null = null;
 
   constructor(private key: string, private storage: PauseStorage) {
@@ -72,8 +75,12 @@ export class PauseQueue {
       const head = this.actions[0]!;
       try { await send(head); }
       catch (err) {
-        if (isForceStopped(err)) { this.actions = []; this.save(); return 'closed'; }
-        return 'retry';
+        const res = httpResponse(err);
+        // Any 409: the session ended (force-stopped or finished); nothing in the queue can be applied.
+        if (res?.status === 409) { this.closedByForceStop = res.data?.code === FORCE_STOPPED; this.actions = []; this.save(); return 'closed'; }
+        // Network errors, 5xx, 408, 429: keep order and try later. Never skip ahead.
+        if (res?.status === undefined || !permanent(res.status)) return 'retry';
+        // Other 4xx: this action can never succeed, drop it and continue in order.
       }
       // push only appends, so the head is still the action just sent.
       if (this.actions[0] === head) { this.actions.shift(); this.save(); }

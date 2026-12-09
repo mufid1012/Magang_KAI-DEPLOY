@@ -87,6 +87,9 @@ export default function TrackingPage() {
   const [pauseSheetOpen, setPauseSheetOpen] = useState(false);
   const pauseQueueRef = useRef<{ queue: PauseQueue; trackingId: number; token: string } | null>(null);
   const resumedAtRef = useRef(0);
+  // Position recorded when Jeda was pressed; the resume notice measures from here. Saved with the route.
+  const pausePointRef = useRef<[number, number] | null>(null);
+  const pauseClosedRef = useRef(false);
   const activePause = useMemo(() => currentPause(serverPauses, queuedPauses), [serverPauses, queuedPauses]);
   const pauseIntervals = useMemo(() => mergePauses(serverPauses, queuedPauses), [serverPauses, queuedPauses]);
   const isPaused = status === 'active' && activePause !== null;
@@ -177,7 +180,8 @@ export default function TrackingPage() {
     routeSampleAt.current = gpsPos.timestamp;
     const next = appendRoutePoint(prev, [gpsPos.lat, gpsPos.lng]);
     setRoute({ ...compactRouteWithBreaks(next.route, next.breaks), breakPending: false });
-    const pausePoint = prev.breakPending ? prev.route.at(-1) : undefined;
+    const pausePoint = prev.breakPending ? (pausePointRef.current ?? prev.route.at(-1)) : undefined;
+    if (prev.breakPending) pausePointRef.current = null;
     if (pausePoint) {
       const moved = haversineM(pausePoint[0], pausePoint[1], gpsPos.lat, gpsPos.lng);
       if (moved > RESUME_CONFIRM_M) void showConfirm(`Anda ±${(moved / 1000).toFixed(1).replace('.', ',')} km dari titik jeda. Bagian ini tercatat tidak diinspeksi.`, 'Lanjut dari lokasi lain');
@@ -186,7 +190,7 @@ export default function TrackingPage() {
   const persistRoute = useCallback(() => {
     if (!trackingId) return;
     const { route, breaks, breakPending } = routeRef.current;
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ trackingId, trackPath: route, routeBreaks: breaks, breakPending })); }
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ trackingId, trackPath: route, routeBreaks: breaks, breakPending, pausePoint: pausePointRef.current })); }
     catch { showToast('Jejak peta lokal gagal disimpan. Periksa ruang penyimpanan.', 'warning'); }
   }, [trackingId, STORAGE_KEY]);
   useEffect(() => {
@@ -261,6 +265,7 @@ export default function TrackingPage() {
       if (!user?.id || !token) throw new Error('Akun tidak tersedia');
       const base = new URL(api.defaults.baseURL!, window.location.href).href;
       const queue = new PauseQueue(`pause_queue_v1:${base}:${user.id}:${id}`, localStorage);
+      pauseClosedRef.current = false;
       pauseQueueRef.current = { queue, trackingId: id, token };
       setPauseStorageError(queue.storageError);
       return [...queue.actions];
@@ -283,8 +288,10 @@ export default function TrackingPage() {
     if (pauseQueueRef.current !== holder) return result;
     setQueuedPauses([...queue.actions]);
     setPauseStorageError(queue.storageError);
-    if (result === 'closed') {
-      showToast('Inspeksi ini sudah dihentikan oleh pengelola.', 'error');
+    // Concurrent awaiters share one flush; react to 'closed' only once.
+    if (result === 'closed' && !pauseClosedRef.current) {
+      pauseClosedRef.current = true;
+      showToast(queue.closedByForceStop ? 'Inspeksi ini sudah dihentikan oleh pengelola.' : 'Sesi inspeksi sudah berakhir.', 'error');
       router.replace(`/inspeksi/${params.id}/selesai`);
     }
     return result;
@@ -344,6 +351,8 @@ export default function TrackingPage() {
               const session = JSON.parse(saved);
               if (session.trackingId === trackRes.data.trackingId && Array.isArray(session.trackPath) && session.trackPath.length > 0) {
                 setRoute({ route: session.trackPath, breaks: normalizeBreaks(session.routeBreaks, session.trackPath.length) ?? [], breakPending: session.breakPending === true });
+                const p = session.pausePoint;
+                pausePointRef.current = Array.isArray(p) && p.length === 2 && p.every((n: unknown) => typeof n === 'number' && Number.isFinite(n)) ? [p[0], p[1]] : null;
               }
             }
           } catch { /* path will just restart from current position */ }
@@ -391,6 +400,7 @@ export default function TrackingPage() {
       setStatus('active');
       setElapsed(0);
       setRoute({ route: initialPath, breaks: [], breakPending: false });
+      pausePointRef.current = null;
 
       // Persist session to localStorage
       try { localStorage.setItem(STORAGE_KEY, JSON.stringify({
@@ -508,6 +518,7 @@ export default function TrackingPage() {
     if (!holder) { showToast('Penyimpanan jeda tidak tersedia. Muat ulang aplikasi lalu coba lagi.', 'error'); return; }
     const pos = gpsPosRef.current, last = routeRef.current.route.at(-1);
     const where = pos ? { lat: pos.lat, lng: pos.lng } : last ? { lat: last[0], lng: last[1] } : {};
+    pausePointRef.current = where.lat !== undefined && where.lng !== undefined ? [where.lat, where.lng] : null;
     holder.queue.push({ type: 'pause', at: Date.now(), reason, ...(note ? { note } : {}), ...where });
     setQueuedPauses([...holder.queue.actions]);
     setPauseStorageError(holder.queue.storageError);
