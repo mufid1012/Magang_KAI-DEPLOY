@@ -7,6 +7,7 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useEffect,useState } from 'react';
 import api from '../../../../lib/api';
+import LaporanPhotos from '../../../../components/common/LaporanPhotos';
 import { showToast } from '../../../../lib/toast';
 import { getApiErrorMessage } from '../../../../lib/utils';
 
@@ -17,6 +18,8 @@ interface Laporan {
   jenisTemuan: string;
   deskripsi: string;
   foto: string | null;
+  fotoSumber?: string | null;
+  fotoLain?: { id: number; urutan: number; sumber: string | null }[];
   latitude: number;
   longitude: number;
   createdAt: string;
@@ -293,18 +296,10 @@ export default function InspeksiSelesaiPage() {
               Laporan Kendala ({laporanList.length})
             </h3>
             <div className="flex flex-col gap-md">
-              {laporanList.map((lap, idx) => (
+              {laporanList.map((lap) => (
                 <div key={lap.id} className="bg-surface-container-lowest border border-outline-variant rounded-xl overflow-hidden shadow-sm">
                   {/* Photo if exists */}
-                  {lap.foto && (
-                    <div className="w-full aspect-video relative">
-                      <img
-                        src={lap.foto}
-                        alt={`Foto kendala ${idx + 1}`}
-                        className="w-full h-full object-cover"
-                      />
-                    </div>
-                  )}
+                  <LaporanPhotos laporanId={lap.id} first={{ data: lap.foto, sumber: lap.fotoSumber ?? null }} extra={lap.fotoLain ?? []} source="ppj" />
                   <div className="p-md flex flex-col gap-sm">
                     <div className="flex items-center justify-between">
                       <span className={`px-sm py-xs rounded-full font-label-sm text-[11px] uppercase font-semibold ${jenisTemuanColor[lap.jenisTemuan] ?? 'bg-surface-container text-on-surface-variant'}`}>

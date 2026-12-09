@@ -10,6 +10,7 @@ import CollapsiblePanel from '../../components/map/CollapsiblePanel';
 import WarningReportPanel from '../../components/qc/WarningReportPanel';
 import QcReportHistory from '../../components/qc/QcReportHistory';
 import { useLivePositions } from '../../hooks/useLivePositions';
+import LaporanPhotos from '../../components/common/LaporanPhotos';
 import api from '../../lib/api';
 import { STATIONS } from '../../lib/stations';
 
@@ -49,6 +50,9 @@ interface Emergency {
   jenisTemuan: string;
   deskripsi: string;
   foto: string | null;
+  fotoSumber?: string | null;
+  fotoLain?: { id: number; urutan: number; sumber: string | null }[];
+  _count?: { fotoLain: number };
   createdAt: string;
   tracking?: {
     tugas: {
@@ -520,11 +524,7 @@ export default function QCPage() {
                 <span className="material-symbols-outlined">close</span>
               </button>
             </div>
-            {selectedEmergency.foto && (
-              <div className="w-full h-56 bg-slate-100">
-                <img src={selectedEmergency.foto} alt="darurat" className="w-full h-full object-cover" />
-              </div>
-            )}
+            <LaporanPhotos key={selectedEmergency.id} laporanId={selectedEmergency.id} first={{ data: selectedEmergency.foto, sumber: selectedEmergency.fotoSumber ?? null }} extra={selectedEmergency.fotoLain ?? []} source="admin" />
             <div className="p-6 space-y-5">
               <div className="flex justify-between items-center border-b border-slate-100 pb-3">
                 <span className="bg-rose-100 text-rose-700 px-3 py-1 rounded-md text-xs font-extrabold uppercase tracking-widest">

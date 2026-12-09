@@ -1,5 +1,6 @@
 'use client';
 import type React from 'react';
+import LaporanPhotos from '../common/LaporanPhotos';
 import { petugasColor } from '../../../../shared/display';
 import type { Petugas,Tugas } from './types';
 
@@ -90,13 +91,9 @@ export default function PetugasHistory({ selectedPetugasHistory, setSelectedPetu
                               <span className="material-symbols-outlined text-rose-500 text-[16px]">warning</span> Laporan Kendala
                             </h5>
                             <div className="space-y-3">
-                              {laporanList.map((lap, idx) => (
+                              {laporanList.map((lap) => (
                                 <div key={lap.id} className="bg-white border border-slate-200 rounded-lg overflow-hidden shadow-sm">
-                                  {lap.foto && (
-                                    <div className="w-full h-32 relative">
-                                      <img src={lap.foto} alt={`Foto kendala ${idx + 1}`} className="w-full h-full object-cover" />
-                                    </div>
-                                  )}
+                                  <LaporanPhotos laporanId={lap.id} first={{ data: lap.foto, sumber: lap.fotoSumber ?? null }} extra={lap.fotoLain ?? []} source="admin" />
                                   <div className="p-3 flex flex-col gap-2">
                                     <div className="flex items-center justify-between">
                                       <span className={`px-2 py-0.5 rounded text-[10px] uppercase font-bold tracking-widest ${JENIS_COLOR[lap.jenisTemuan] ?? 'bg-slate-100 text-slate-700'}`}>
