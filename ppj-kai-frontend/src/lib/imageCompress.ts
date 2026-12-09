@@ -54,6 +54,8 @@ export async function compressImage(source: File | Blob | HTMLCanvasElement): Pr
       canvas.width = width; canvas.height = height;
       const ctx = canvas.getContext('2d');
       if (!ctx) throw new Error(UNSUPPORTED_PHOTO_MESSAGE);
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, width, height);
       ctx.drawImage(decoded.source, 0, 0, width, height);
       for (const q of COMPRESS.QUALITIES) {
         last = canvas.toDataURL('image/jpeg', q);

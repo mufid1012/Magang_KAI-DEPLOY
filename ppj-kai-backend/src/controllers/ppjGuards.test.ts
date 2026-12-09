@@ -5,6 +5,7 @@ import { checkPhoto } from '../lib/photo';
 import { updateProfile } from './auth.controller';
 import { createLaporan } from './laporan.controller';
 import { getTugasPetugas } from './tugas.controller';
+import { stopTracking } from './tracking.controller';
 
 const db = prisma as any;
 const saved: [any, string, unknown][] = [];
@@ -83,4 +84,35 @@ test('an unregistered report category is still refused', async () => {
   mock(db.laporan, 'create', async () => assert.fail('must not create'));
   const res = await call(createLaporan, { user: { id: 7, role: 'ppj' }, body: { trackingId: 1, jenisTemuan: 'asal', lat: -7.8, lng: 110.3 } });
   assert.equal(res.statusCode, 400);
+});
+
+test('bypass stop records the end photo source', async () => {
+  const original = db.$transaction;
+  const updates: any[] = [];
+  const tx = {
+    $queryRaw: async () => [],
+    tracking: {
+      findFirst: async () => ({ id: 5, startTime: new Date(), telemetryState: null, telemetryTest: true, positionCapturedAt: null, telemetryLoss: 0 }),
+      update: async () => ({}),
+      updateMany: async (args: any) => { updates.push(args); return { count: 1 }; },
+    },
+    trackingSample: { findMany: async () => [] },
+    speedEvent: { updateMany: async () => ({ count: 0 }) },
+    laporan: { count: async () => 0 },
+    tugasPpj: { updateMany: async () => ({ count: 1 }) },
+  };
+  db.$transaction = async (fn: any) => fn(tx);
+  mock(db.tracking, 'findFirst', async () => ({ id: 5, tugasId: 9, startTime: new Date(), tugas: { endPointLat: 0, endPointLong: 0 } }));
+  try {
+    const res = await call(stopTracking, { params: { id: '5' }, user: { id: 7, role: 'ppj' }, body: { lat: -7.8, lng: 110.3, bypassMode: true, fotoSelesai: jpeg, fotoSelesaiSumber: 'galeri' } });
+    assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+    assert.equal(updates[0].data.fotoSelesaiSumber, 'galeri');
+    updates.length = 0;
+    const res2 = await call(stopTracking, { params: { id: '5' }, user: { id: 7, role: 'ppj' }, body: { lat: -7.8, lng: 110.3, bypassMode: true, fotoSelesai: jpeg, fotoSelesaiSumber: 'bogus' } });
+    assert.equal(res2.statusCode, 200);
+    assert.equal(updates[0].data.fotoSelesaiSumber, null);
+    updates.length = 0;
+    await call(stopTracking, { params: { id: '5' }, user: { id: 7, role: 'ppj' }, body: { lat: -7.8, lng: 110.3, bypassMode: true, fotoSelesaiSumber: 'galeri' } });
+    assert.equal(updates[0].data.fotoSelesaiSumber, null);
+  } finally { db.$transaction = original; }
 });

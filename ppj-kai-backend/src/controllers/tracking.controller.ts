@@ -5,7 +5,7 @@ import { parseRoute } from '../../../shared/route';
 import { haversineMeters as distanceMeters } from '../../../shared/geo';
 import { Request, Response } from 'express';
 import prisma from '../config/database';
-import { checkPhoto, PHOTO_FORMAT_MESSAGE } from '../lib/photo';
+import { checkPhoto, parsePhotoSource, PHOTO_FORMAT_MESSAGE } from '../lib/photo';
 import { parseSignature } from '../lib/signature';
 import { startWindow } from '../utils/schedule';
 import { audit } from '../lib/audit';
@@ -149,6 +149,7 @@ export const startTracking = async (req: Request, res: Response) => {
           startLong: longitude,
           status: 'started',
           fotoAwal: photo.value,
+          fotoAwalSumber: photo.value ? parsePhotoSource(req.body.fotoAwalSumber) : null,
           telemetryTest: useBypass,
         },
       });
@@ -298,6 +299,7 @@ export const stopTracking = async (req: Request, res: Response) => {
           durasi: durasiDetik,
           status: 'stopped',
           fotoSelesai: photo.value,
+          fotoSelesaiSumber: photo.value ? parsePhotoSource(req.body.fotoSelesaiSumber) : null,
           ttdPetugas: signature?.ok ? signature.value : null,
           routePath: routePathStr,
           // Only recorded when it actually mattered: an end inside the geofence is a normal stop.

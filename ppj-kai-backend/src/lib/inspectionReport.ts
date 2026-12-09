@@ -76,6 +76,8 @@ export interface ReportInput {
     end: { lat: number; lng: number } | null;
     fotoAwal: string | null;
     fotoSelesai: string | null;
+    fotoAwalSumber: string | null;
+    fotoSelesaiSumber: string | null;
     approved: boolean;
     approvedAt: Date | null;
     approver: { nama: string; nipp: string } | null;
@@ -566,13 +568,14 @@ function signOff(input: ReportInput) {
   const t = input.tracking;
   const blocks: any[] = [];
   if (t && (t.fotoAwal || t.fotoSelesai)) {
-    const photo = (title: string, src: string | null, when: Date | null) => ({
+    const photo = (title: string, src: string | null, when: Date | null, sumber: string | null) => ({
       stack: [
         label(`${title}${when ? `, ${fmtClock(when)} WIB` : ''}`),
         printableImage(src) ? { image: src, fit: [160, 160], margin: [0, 4, 0, 0] } : { text: src ? 'Format foto tidak dapat dicetak.' : 'Tidak ada foto.', fontSize: 9, color: C.muted, margin: [0, 4, 0, 0] },
+        ...(src && sumber === 'galeri' ? [{ text: 'Dari galeri', fontSize: 8, color: C.muted, margin: [0, 2, 0, 0] }] : []),
       ],
     });
-    blocks.push({ columns: [photo('Foto petugas saat mulai', t.fotoAwal, t.startTime), photo('Foto petugas saat selesai', t.fotoSelesai, t.endTime)], columnGap: 20, margin: [0, 0, 0, 16] });
+    blocks.push({ columns: [photo('Foto petugas saat mulai', t.fotoAwal, t.startTime, t.fotoAwalSumber), photo('Foto petugas saat selesai', t.fotoSelesai, t.endTime, t.fotoSelesaiSumber)], columnGap: 20, margin: [0, 0, 0, 16] });
   }
   const signer = (role: string, person: { nama: string; nipp: string } | null, note: string, signature: string | null | undefined) => ({
     stack: [

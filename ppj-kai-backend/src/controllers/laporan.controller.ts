@@ -1,7 +1,7 @@
 import { taskScope } from '../lib/accessScope';
 import { Request, Response } from 'express';
 import prisma from '../config/database';
-import { checkPhoto, PHOTO_FORMAT_MESSAGE } from '../lib/photo';
+import { checkPhoto, parsePhotoSource, PHOTO_FORMAT_MESSAGE } from '../lib/photo';
 import { KENDALA_PPJ_KEY } from '../../../shared/display';
 
 export const createLaporan = async (req: Request, res: Response) => {
@@ -53,6 +53,7 @@ export const createLaporan = async (req: Request, res: Response) => {
         jenisTemuan: jenisTemuan.trim(),
         deskripsi: deskripsi || '',
         foto: photo.value ?? '',
+        fotoSumber: photo.value ? parsePhotoSource(req.body.fotoSumber) : null,
         latitude,
         longitude,
       }

@@ -8,6 +8,8 @@ export function useCamera(facingMode: 'user' | 'environment', onCapture: (photo:
   const [active, setActive] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
   const session = useRef(new CameraSession());
+  const busy = useRef(false);
+  const mounted = useRef(true);
   const stop = useCallback(() => { session.current.stop(); setActive(false); }, []);
   const open = async () => {
     try {
@@ -22,18 +24,20 @@ export function useCamera(facingMode: 'user' | 'environment', onCapture: (photo:
     void video.play().catch(() => {});
     return () => { video.srcObject = null; };
   }, [active]);
-  useEffect(() => { const current = session.current; return () => current.stop(); }, []);
+  useEffect(() => { mounted.current = true; const current = session.current; return () => { mounted.current = false; current.stop(); }; }, []);
   const capture = async () => {
     const video = videoRef.current;
-    if (!video?.videoWidth || !video.videoHeight) return;
-    const canvas = document.createElement('canvas');
-    canvas.width = video.videoWidth; canvas.height = video.videoHeight;
-    canvas.getContext('2d')?.drawImage(video, 0, 0);
+    if (busy.current || !video?.videoWidth || !video.videoHeight) return;
+    busy.current = true;
     try {
+      const canvas = document.createElement('canvas');
+      canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+      canvas.getContext('2d')?.drawImage(video, 0, 0);
       const data = await compressImage(canvas);
-      onCapture({ data, sumber: 'kamera' });
-    } catch { showToast('Foto gagal diproses. Coba ambil ulang.', 'error'); }
-    stop();
+      if (mounted.current) onCapture({ data, sumber: 'kamera' });
+    } catch { if (mounted.current) showToast('Foto gagal diproses. Coba ambil ulang.', 'error'); }
+    finally { busy.current = false; }
+    if (mounted.current) stop();
   };
   return { active, videoRef, open, stop, capture };
 }

@@ -23,6 +23,8 @@ interface Tracking {
   durasi: number | null;
   fotoAwal?: string | null;
   fotoSelesai?: string | null;
+  fotoAwalSumber?: string | null;
+  fotoSelesaiSumber?: string | null;
   approvalStatus: 'not_approved' | 'approved';
   safetyStatus: 'aman' | 'tidak_aman';
   approvedAt?: string | null;
@@ -177,12 +179,15 @@ export default function TaskDetailModal({ tugas, jenisLabel, jenisColor, isDownl
               <h4 className="font-bold text-slate-800 text-sm mb-3">Foto Verifikasi Petugas</h4>
               <div className="grid grid-cols-2 gap-3">
                 {[
-                  { label: 'Foto Awal', photo: latestTracking.fotoAwal },
-                  { label: 'Foto Selesai', photo: latestTracking.fotoSelesai },
+                  { label: 'Foto Awal', photo: latestTracking.fotoAwal, sumber: latestTracking.fotoAwalSumber },
+                  { label: 'Foto Selesai', photo: latestTracking.fotoSelesai, sumber: latestTracking.fotoSelesaiSumber },
                 ].map(item => item.photo && (
                   <div key={item.label} className="rounded-xl overflow-hidden border border-slate-200 bg-slate-50">
                     <img src={item.photo} alt={item.label} className="w-full aspect-video object-cover" />
-                    <p className="text-xs font-bold text-slate-600 p-2 text-center">{item.label}</p>
+                    <p className="text-xs font-bold text-slate-600 p-2 text-center">
+                      {item.label}
+                      {item.sumber === 'galeri' && <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">Dari galeri</span>}
+                    </p>
                   </div>
                 ))}
               </div>

@@ -17,6 +17,7 @@ import { useParams,useRouter } from 'next/navigation';
 import React,{ useCallback,useEffect,useMemo,useRef,useState } from 'react';
 import { compactRoute } from '../../../../../shared/route';
 import { useCamera } from '../../../hooks/useCamera';
+import { compressImage, isSupportedImageType, UNSUPPORTED_PHOTO_MESSAGE, type PickedPhoto } from '../../../lib/imageCompress';
 import { isNativeApp, useGPS } from '../../../hooks/useGPS';
 import api from '../../../lib/api';
 import { playNotification,speakAnnouncement,unlockNotificationAudio } from '../../../lib/audio';
@@ -87,7 +88,8 @@ export default function TrackingPage() {
   // Identity Verification
   const [isVerified, setIsVerified] = useState(false);
   const [verifyModalOpen, setVerifyModalOpen] = useState(false);
-  const [selfieDataUrl, setSelfieDataUrl] = useState<string | null>(null);
+  const [selfie, setSelfie] = useState<PickedPhoto | null>(null);
+  const [galleryHint, setGalleryHint] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Emergency Modal
@@ -111,15 +113,16 @@ export default function TrackingPage() {
 
   // Stop Confirmation Modal
   const [showStopModal, setShowStopModal] = useState(false);
-  const [endSelfieDataUrl, setEndSelfieDataUrl] = useState<string | null>(null);
+  const [endSelfie, setEndSelfie] = useState<PickedPhoto | null>(null);
+  const [endGalleryHint, setEndGalleryHint] = useState(false);
   const endFileInputRef = useRef<HTMLInputElement>(null);
   const [isStopping, setIsStopping] = useState(false);
 
-  const { active: cameraActive, videoRef: videoRef, open: openCamera, stop: stopCamera, capture: capturePhoto } = useCamera('user', (photo) => setSelfieDataUrl(photo.data));
+  const { active: cameraActive, videoRef: videoRef, open: openCamera, stop: stopCamera, capture: capturePhoto } = useCamera('user', (photo) => setSelfie(photo), () => setGalleryHint(true));
 
   const { active: emergencyCameraActive, videoRef: emergencyVideoRef, open: openEmergencyCamera, stop: stopEmergencyCamera, capture: captureEmergencyPhoto } = useCamera('environment', (photo) => setEmergencyPhoto(photo.data));
 
-  const { active: endCameraActive, videoRef: endVideoRef, open: openEndCamera, stop: stopEndCamera, capture: captureEndPhoto } = useCamera('user', (photo) => setEndSelfieDataUrl(photo.data));
+  const { active: endCameraActive, videoRef: endVideoRef, open: openEndCamera, stop: stopEndCamera, capture: captureEndPhoto } = useCamera('user', (photo) => setEndSelfie(photo), () => setEndGalleryHint(true));
 
   // Temporary deployment-testing bypass. Set the environment variable to false to hide it.
   const [testMode, setTestMode] = useState(false);
@@ -282,7 +285,8 @@ export default function TrackingPage() {
       const res = await api.post(`/tracking/start/${params.id}`, {
         lat: startLat,
         lng: startLng,
-        fotoAwal: selfieDataUrl,
+        fotoAwal: selfie?.data,
+        fotoAwalSumber: selfie?.sumber,
         bypassMode: testMode,
       });
       const newTrackingId = res.data.trackingId;
@@ -324,7 +328,7 @@ export default function TrackingPage() {
       setIsStopping(true);
       if (!telemetryRef.current) throw new Error('Telemetri belum siap');
       const telemetryFinal = await telemetryRef.current.flush();
-      await api.post(`/tracking/stop/${trackingId}`, { lat: stopLat, lng: stopLng, fotoSelesai: endSelfieDataUrl, ttdPetugas, reportedLoss: telemetryFinal.reportedLoss, routePath: compactRoute([...trackPath, [stopLat, stopLng]]), bypassMode: testMode }, { timeout: 20000 });
+      await api.post(`/tracking/stop/${trackingId}`, { lat: stopLat, lng: stopLng, fotoSelesai: endSelfie?.data, fotoSelesaiSumber: endSelfie?.sumber, ttdPetugas, reportedLoss: telemetryFinal.reportedLoss, routePath: compactRoute([...trackPath, [stopLat, stopLng]]), bypassMode: testMode }, { timeout: 20000 });
       if (timerRef.current) clearInterval(timerRef.current);
       localStorage.removeItem(STORAGE_KEY); // Clear persisted session
       router.push(`/inspeksi/${params.id}/selesai`);
@@ -400,17 +404,20 @@ export default function TrackingPage() {
     }
   };
 
-  const handleGalleryUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const pickFromGallery = async (e: React.ChangeEvent<HTMLInputElement>, apply: (photo: PickedPhoto) => void, stopLive: () => void, clearHint: () => void) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      setSelfieDataUrl(reader.result as string);
-      stopCamera();
-    };
-    reader.readAsDataURL(file);
     e.target.value = '';
+    if (!file) return;
+    if (!isSupportedImageType(file.type || 'image/jpeg')) { showToast(UNSUPPORTED_PHOTO_MESSAGE, 'error'); return; }
+    try {
+      apply({ data: await compressImage(file), sumber: 'galeri' });
+      clearHint();
+      stopLive();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : UNSUPPORTED_PHOTO_MESSAGE, 'error');
+    }
   };
+  const handleGalleryUpload = (e: React.ChangeEvent<HTMLInputElement>) => pickFromGallery(e, setSelfie, stopCamera, () => setGalleryHint(false));
 
   const confirmVerification = () => {
     setIsVerified(true);
@@ -418,17 +425,7 @@ export default function TrackingPage() {
     stopCamera();
   };
 
-  const handleEndGalleryUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      setEndSelfieDataUrl(reader.result as string);
-      stopEndCamera();
-    };
-    reader.readAsDataURL(file);
-    e.target.value = '';
-  };
+  const handleEndGalleryUpload = (e: React.ChangeEvent<HTMLInputElement>) => pickFromGallery(e, setEndSelfie, stopEndCamera, () => setEndGalleryHint(false));
 
   const formatTime = (s: number) => {
     const h = String(Math.floor(s / 3600)).padStart(2, '0');
@@ -824,10 +821,10 @@ export default function TrackingPage() {
                 onChange={handleGalleryUpload}
               />
               {/* Camera preview, captured photo, or choose options */}
-              {selfieDataUrl ? (
+              {selfie?.data ? (
                 <div className="relative w-full aspect-[4/3] rounded-xl overflow-hidden">
-                  <img src={selfieDataUrl} alt="Selfie" className="w-full h-full object-cover" />
-                  <button onClick={() => { setSelfieDataUrl(null); }} className="absolute top-2 right-2 bg-surface/80 backdrop-blur-sm rounded-full p-1.5">
+                  <img src={selfie?.data} alt="Selfie" className="w-full h-full object-cover" />
+                  <button onClick={() => { setSelfie(null); }} className="absolute top-2 right-2 bg-surface/80 backdrop-blur-sm rounded-full p-1.5">
                     <span className="material-symbols-outlined text-error">refresh</span>
                   </button>
                 </div>
@@ -851,7 +848,7 @@ export default function TrackingPage() {
                       <span className="material-symbols-outlined text-[32px]">photo_camera</span>
                       <span className="font-label-sm text-label-sm">Buka Kamera</span>
                     </button>
-                    <button onClick={() => fileInputRef.current?.click()} className="flex-1 h-28 rounded-xl border-2 border-dashed border-primary/40 bg-primary-container/10 flex flex-col items-center justify-center text-primary hover:bg-primary-container/20 transition-colors cursor-pointer gap-1">
+                    <button onClick={() => fileInputRef.current?.click()} className={`flex-1 h-28 rounded-xl border-2 border-dashed border-primary/40 bg-primary-container/10 flex flex-col items-center justify-center text-primary hover:bg-primary-container/20 transition-colors cursor-pointer gap-1${galleryHint ? ' ring-2 ring-amber-400' : ''}`}>
                       <span className="material-symbols-outlined text-[32px]">photo_library</span>
                       <span className="font-label-sm text-label-sm">Pilih dari Galeri</span>
                     </button>
@@ -867,11 +864,11 @@ export default function TrackingPage() {
               </div>
             </div>
             <div className="p-md bg-surface-container-lowest border-t border-surface-variant flex gap-md">
-              <button onClick={() => { setVerifyModalOpen(false); stopCamera(); setSelfieDataUrl(null); }} className="flex-1 py-3 rounded-xl border border-outline text-on-surface font-label-sm hover:bg-surface-container-low">
+              <button onClick={() => { setVerifyModalOpen(false); stopCamera(); setSelfie(null); }} className="flex-1 py-3 rounded-xl border border-outline text-on-surface font-label-sm hover:bg-surface-container-low">
                 Batal
               </button>
               <button onClick={confirmVerification} className="flex-[2] py-3 rounded-xl bg-primary text-on-primary font-label-sm flex items-center justify-center gap-sm shadow-sm">
-                <span className="material-symbols-outlined" style={{ fontVariationSettings: "'FILL' 1" }}>check</span> {selfieDataUrl ? 'Konfirmasi' : 'Lewati Verifikasi'}
+                <span className="material-symbols-outlined" style={{ fontVariationSettings: "'FILL' 1" }}>check</span> {selfie?.data ? 'Konfirmasi' : 'Lewati Verifikasi'}
               </button>
             </div>
           </div>
@@ -958,7 +955,7 @@ export default function TrackingPage() {
               <h3 className="font-h3 text-h3 text-on-error flex items-center gap-sm">
                 <span className="material-symbols-outlined" style={{ fontVariationSettings: "'FILL' 1" }}>stop_circle</span> Selesai Inspeksi
               </h3>
-              <button onClick={() => { setShowStopModal(false); stopEndCamera(); setEndSelfieDataUrl(null);  }} className="text-on-error/80 hover:text-on-error">
+              <button onClick={() => { setShowStopModal(false); stopEndCamera(); setEndSelfie(null);  }} className="text-on-error/80 hover:text-on-error">
                 <span className="material-symbols-outlined">close</span>
               </button>
             </div>
@@ -1017,10 +1014,10 @@ export default function TrackingPage() {
                   className="hidden"
                   onChange={handleEndGalleryUpload}
                 />
-                {endSelfieDataUrl ? (
+                {endSelfie?.data ? (
                   <div className="relative w-full aspect-[4/3] rounded-xl overflow-hidden">
-                    <img src={endSelfieDataUrl} alt="Selfie akhir" className="w-full h-full object-cover" />
-                    <button onClick={() => { setEndSelfieDataUrl(null);  }} className="absolute top-2 right-2 bg-surface/80 backdrop-blur-sm rounded-full p-1.5">
+                    <img src={endSelfie?.data} alt="Selfie akhir" className="w-full h-full object-cover" />
+                    <button onClick={() => { setEndSelfie(null);  }} className="absolute top-2 right-2 bg-surface/80 backdrop-blur-sm rounded-full p-1.5">
                       <span className="material-symbols-outlined text-error">refresh</span>
                     </button>
                     <div className="absolute bottom-2 left-2 bg-primary/90 text-on-primary px-2 py-1 rounded-full flex items-center gap-1">
@@ -1046,7 +1043,7 @@ export default function TrackingPage() {
                       <span className="material-symbols-outlined text-[28px]">photo_camera</span>
                       <span className="font-label-sm text-label-sm">Buka Kamera</span>
                     </button>
-                    <button onClick={() => endFileInputRef.current?.click()} className="flex-1 h-24 rounded-xl border-2 border-dashed border-error/40 bg-error-container/10 flex flex-col items-center justify-center text-error hover:bg-error-container/20 transition-colors cursor-pointer gap-1">
+                    <button onClick={() => endFileInputRef.current?.click()} className={`flex-1 h-24 rounded-xl border-2 border-dashed border-error/40 bg-error-container/10 flex flex-col items-center justify-center text-error hover:bg-error-container/20 transition-colors cursor-pointer gap-1${endGalleryHint ? ' ring-2 ring-amber-400' : ''}`}>
                       <span className="material-symbols-outlined text-[28px]">photo_library</span>
                       <span className="font-label-sm text-label-sm">Pilih dari Galeri</span>
                     </button>
@@ -1084,7 +1081,7 @@ export default function TrackingPage() {
               )}
             </div>
             <div className="p-md bg-surface-container-lowest border-t border-surface-variant flex gap-md shrink-0">
-              <button onClick={() => { setShowStopModal(false); stopEndCamera(); setEndSelfieDataUrl(null);  }} className="flex-1 py-3 rounded-xl border border-outline text-on-surface font-label-sm hover:bg-surface-container-low">
+              <button onClick={() => { setShowStopModal(false); stopEndCamera(); setEndSelfie(null);  }} className="flex-1 py-3 rounded-xl border border-outline text-on-surface font-label-sm hover:bg-surface-container-low">
                 Batal
               </button>
               <button
@@ -1093,9 +1090,9 @@ export default function TrackingPage() {
                     handleStopTracking();
                     return;
                   }
-                  if (endSelfieDataUrl && ttdPetugas) handleStopTracking();
+                  if (endSelfie?.data && ttdPetugas) handleStopTracking();
                 }}
-                disabled={(!testMode && (!endSelfieDataUrl || !withinEndGeofence || !ttdPetugas)) || isStopping}
+                disabled={(!testMode && (!endSelfie?.data || !withinEndGeofence || !ttdPetugas)) || isStopping}
                 className="flex-[2] py-3 rounded-xl bg-error text-on-error font-label-sm flex items-center justify-center gap-sm shadow-sm disabled:opacity-50"
               >
                 <span className="material-symbols-outlined" style={{ fontVariationSettings: "'FILL' 1" }}>stop_circle</span>

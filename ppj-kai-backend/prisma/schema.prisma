@@ -123,6 +123,8 @@ model Tracking {
   status             String             @default("started") @db.VarChar(20)
   fotoAwal           String?            @map("foto_awal") @db.LongText
   fotoSelesai        String?            @map("foto_selesai") @db.LongText
+  fotoAwalSumber     String?            @map("foto_awal_sumber") @db.VarChar(10)
+  fotoSelesaiSumber  String?            @map("foto_selesai_sumber") @db.VarChar(10)
   /// Tanda tangan online (PNG data URL): PPJ saat selesai, penyetuju saat approval.
   ttdPetugas         String?            @map("ttd_petugas") @db.LongText
   ttdApprover        String?            @map("ttd_approver") @db.LongText
@@ -253,6 +255,8 @@ model Laporan {
   jenisTemuan    String    @map("jenis_temuan") @db.VarChar(50)
   deskripsi      String    @db.Text
   foto           String?   @db.LongText
+  fotoSumber     String?   @map("foto_sumber") @db.VarChar(10)
+  fotoLain       LaporanFoto[]
   latitude       Float
   longitude      Float
   tracking       Tracking  @relation(fields: [trackingId], references: [id])
@@ -266,6 +270,20 @@ model Laporan {
 
   @@index([handlingStatus])
   @@map("laporan")
+}
+
+model LaporanFoto {
+  id        Int      @id @default(autoincrement())
+  laporanId Int      @map("laporan_id")
+  urutan    Int // 2, 3, ...; foto ke-1 ada di laporan.foto
+  foto      String   @db.LongText
+  sumber    String?  @db.VarChar(10)
+  clientId  String   @map("client_id") @db.VarChar(40)
+  laporan   Laporan  @relation(fields: [laporanId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@unique([laporanId, clientId])
+  @@map("laporan_foto")
 }
 
 model Wilayah {

@@ -17,7 +17,7 @@ function input(overrides: Partial<ReportInput> = {}): ReportInput {
     petugas: { nama: 'Petugas Uji', nipp: '000001', jabatan: null, unit: null },
     tracking: {
       status: 'stopped', startTime: new Date('2026-11-14T01:10:00Z'), endTime: new Date('2026-11-14T02:20:00Z'), durasi: 4200,
-      start: { lat: -6.9147, lng: 107.6098 }, end: { lat: -6.925, lng: 107.65 }, fotoAwal: null, fotoSelesai: null,
+      start: { lat: -6.9147, lng: 107.6098 }, end: { lat: -6.925, lng: 107.65 }, fotoAwal: null, fotoSelesai: null, fotoAwalSumber: null, fotoSelesaiSumber: null,
       approved: false, approvedAt: null, approver: null, unsafe: true, testMode: false, reportedLoss: 0, sampleCount: 10, averageKmh: 3.2,
     },
     route,

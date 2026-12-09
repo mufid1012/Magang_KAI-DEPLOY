@@ -277,6 +277,8 @@ export const downloadTugasReport = async (req: Request, res: Response) => {
         end: point(latestTracking.endLat, latestTracking.endLong),
         fotoAwal: latestTracking.fotoAwal,
         fotoSelesai: latestTracking.fotoSelesai,
+        fotoAwalSumber: latestTracking.fotoAwalSumber,
+        fotoSelesaiSumber: latestTracking.fotoSelesaiSumber,
         approved: latestTracking.approvalStatus === 'approved',
         approvedAt: latestTracking.approvedAt,
         approver: latestTracking.approver,
