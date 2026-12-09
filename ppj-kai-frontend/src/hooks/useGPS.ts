@@ -16,7 +16,8 @@ const WATCHER_KEY = 'ppj_native_gps_watcher';
 /** True inside the PPJ Android app, where GPS keeps running with the screen off. */
 export const isNativeApp = () => !!capacitor()?.isNativePlatform?.();
 
-export function useGPS() {
+/** `enabled === false` releases the browser/native watcher (and the Android notification); `position` keeps its last value. */
+export function useGPS(enabled = true) {
   const [position, setPosition] = useState<GPSReading | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -28,13 +29,16 @@ export function useGPS() {
     };
 
     const plugin = isNativeApp() ? capacitor()?.Plugins?.BackgroundGeolocation : undefined;
+    // A page reload skips React cleanup and the native watcher outlives it (GPS + notification stay on).
+    // sessionStorage survives the reload, so the leftover watcher is removed here, also while disabled (paused).
+    const remember = (id: string | null) => { try { if (id) sessionStorage.setItem(WATCHER_KEY, id); else sessionStorage.removeItem(WATCHER_KEY); } catch { /* storage blocked */ } };
+    if (plugin) {
+      try { const stale = sessionStorage.getItem(WATCHER_KEY); if (stale) { void plugin.removeWatcher({ id: stale }).catch(() => {}); remember(null); } } catch { /* storage blocked */ }
+    }
+    if (!enabled) return;
     if (plugin) {
       // Foreground service with a notification: Android keeps delivering fixes with the screen off.
       let disposed = false, watcherId: string | null = null;
-      // A page reload skips React cleanup and the native watcher outlives it (GPS + notification stay on).
-      // sessionStorage survives the reload, so the leftover watcher is removed here.
-      const remember = (id: string | null) => { try { if (id) sessionStorage.setItem(WATCHER_KEY, id); else sessionStorage.removeItem(WATCHER_KEY); } catch { /* storage blocked */ } };
-      try { const stale = sessionStorage.getItem(WATCHER_KEY); if (stale) void plugin.removeWatcher({ id: stale }).catch(() => {}); } catch { /* storage blocked */ }
       const watcher = plugin.addWatcher({
         backgroundTitle: 'Tracking inspeksi PPJ aktif',
         backgroundMessage: 'Lokasi tetap dicatat walau layar mati.',
@@ -53,6 +57,6 @@ export function useGPS() {
       pos => accept(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy, pos.timestamp, pos.coords.speed),
       err => setError(err.message), { enableHighAccuracy: true, timeout: 20000, maximumAge: 5000 });
     return () => navigator.geolocation.clearWatch(watch);
-  }, []);
+  }, [enabled]);
   return { position, error };
 }
