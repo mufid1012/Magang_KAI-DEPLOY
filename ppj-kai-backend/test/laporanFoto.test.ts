@@ -85,6 +85,7 @@ test('real MySQL: laporan with 12 photos uploaded one by one, idempotent, closed
     assert.equal(forced.code, 'TRACKING_FORCE_STOPPED');
   } finally {
     if (tugasId) {
+      await prisma.laporan.deleteMany({ where: { tracking: { tugasId } } });
       await prisma.tracking.deleteMany({ where: { tugasId } });
       await prisma.tugasPpj.deleteMany({ where: { id: tugasId } });
     }

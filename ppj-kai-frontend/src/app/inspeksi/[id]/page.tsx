@@ -497,13 +497,25 @@ export default function TrackingPage() {
     } finally { setRetrying(false); }
   };
 
+  // Report location: live GPS, else (GPS is off while paused) pause point, last route point, task start point.
+  const reportLocation = (): { lat: number; lng: number; approx: string } | null => {
+    if (gpsPos) return { lat: gpsPos.lat, lng: gpsPos.lng, approx: '' };
+    const p = pausePointRef.current;
+    if (p) return { lat: p[0], lng: p[1], approx: ' (lokasi perkiraan: titik jeda, GPS belum tersedia)' };
+    const last = routeRef.current.route.at(-1);
+    if (last) return { lat: last[0], lng: last[1], approx: ' (lokasi perkiraan: titik terakhir rute, GPS belum tersedia)' };
+    if (tugas) return { lat: tugas.startPointLat, lng: tugas.startPointLong, approx: ' (lokasi perkiraan: titik awal tugas, GPS belum tersedia)' };
+    return null;
+  };
+
   const handleKirimLaporan = async () => {
-    if (!trackingId || !gpsPos) { showToast('Tracking belum aktif atau GPS belum tersedia.', 'warning'); return; }
+    const where = reportLocation();
+    if (!trackingId || !where) { showToast('Tracking belum aktif.', 'warning'); return; }
     if (!jenisTemuan) { showToast('Pilih kategori kendala terlebih dahulu.', 'warning'); return; }
     if (isSubmittingLaporan) return;
     setIsSubmittingLaporan(true);
     try {
-      const ok = await submitLaporanWithPhotos({ trackingId, jenisTemuan, deskripsi, lat: gpsPos.lat, lng: gpsPos.lng }, emergencyPhotos);
+      const ok = await submitLaporanWithPhotos({ trackingId, jenisTemuan, deskripsi: `${deskripsi}${where.approx}`, lat: where.lat, lng: where.lng }, emergencyPhotos);
       if (ok) {
         showToast('Laporan berhasil dikirim!', 'success');
         setIsEmergencyModalOpen(false);
@@ -543,15 +555,14 @@ export default function TrackingPage() {
   };
 
   const handleKirimKendala = async (reason: string, note: string, photos: DraftPhoto[]): Promise<boolean> => {
-    if (!trackingId || !tugas) { showToast('Tracking belum aktif.', 'warning'); return false; }
-    // Without a GPS fix, report the task start point and say so, like the emergency report does.
-    const approx = !gpsPos;
+    const where = reportLocation();
+    if (!trackingId || !where) { showToast('Tracking belum aktif.', 'warning'); return false; }
     const ok = await submitLaporanWithPhotos({
       trackingId,
       jenisTemuan: KENDALA_PPJ_KEY,
-      deskripsi: `${reason}${note ? `: ${note}` : ''}${approx ? ' (lokasi perkiraan: titik awal tugas, GPS belum tersedia)' : ''}`,
-      lat: gpsPos?.lat ?? tugas.startPointLat,
-      lng: gpsPos?.lng ?? tugas.startPointLong,
+      deskripsi: `${reason}${note ? `: ${note}` : ''}${where.approx}`,
+      lat: where.lat,
+      lng: where.lng,
     }, photos);
     if (ok) showToast('Kendala dikirim ke pengelola.', 'success');
     return ok;
