@@ -11,6 +11,7 @@ import PauseSheet from '../../../components/inspeksi/PauseSheet';
 import PausedScreen from '../../../components/inspeksi/PausedScreen';
 import { applySentAction, currentPause, mergePauses, PauseQueue, type PauseAction, type ServerPause } from '../../../lib/pauseQueue';
 import { appendRoutePoint, compactRouteWithBreaks, normalizeBreaks, pausedMs, routeSummary, type RouteDraft } from '../../../../../shared/pause';
+import { buildPauseOverview } from '../../../../../shared/pauseDisplay';
 import { uploadPending, type DraftPhoto } from '../../../lib/laporanPhotos';
 import SignaturePad from '../../../components/common/SignaturePad';
 import { useBackgroundGap } from '../../../hooks/useBackgroundGap';
@@ -612,6 +613,8 @@ export default function TrackingPage() {
   // Recorded distance only: the stretch skipped during a pause is not counted.
   const recordedM = useMemo(() => routeSummary(trackPath, normalizeBreaks(routeDraft.breaks, trackPath.length) ?? []).recordedM, [trackPath, routeDraft.breaks]);
   const totalDistanceKm = (recordedM / 1000).toFixed(2);
+  const mapBreaks = useMemo(() => normalizeBreaks(routeDraft.breaks, trackPath.length) ?? [], [trackPath.length, routeDraft.breaks]);
+  const pauseLabels = useMemo(() => buildPauseOverview(trackPath, mapBreaks, serverPauses).mapLabels, [trackPath, mapBreaks, serverPauses]);
 
   const distanceToStart = gpsPos && tugas
     ? haversineM(gpsPos.lat, gpsPos.lng, tugas.startPointLat, tugas.startPointLong)
@@ -686,6 +689,8 @@ export default function TrackingPage() {
           lng={mapLng}
           zoom={status === 'pending' ? 13 : 17}
           trackPath={status === 'active' ? trackPath : undefined}
+          routeBreaks={status === 'active' ? mapBreaks : undefined}
+          pauseLabels={status === 'active' ? pauseLabels : undefined}
           routeStart={tugas ? { lat: tugas.startPointLat, lng: tugas.startPointLong, name: tugas.startPointName } : undefined}
           routeEnd={tugas ? { lat: tugas.endPointLat, lng: tugas.endPointLong, name: tugas.endPointName } : undefined}
         />

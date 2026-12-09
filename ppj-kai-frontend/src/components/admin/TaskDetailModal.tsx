@@ -3,6 +3,9 @@ import { useState } from 'react';
 import TelemetryDetail from './TelemetryDetail';
 import LaporanPhotos from '../common/LaporanPhotos';
 import SignaturePad from '../common/SignaturePad';
+import PauseSummary from '../common/PauseSummary';
+import { buildPauseOverview, type PauseRecord } from '../../../../shared/pauseDisplay';
+import { parseRoute } from '../../../../shared/route';
 import { formatDistanceKm as haversineKm } from '../../../../shared/geo';
 
 
@@ -31,6 +34,9 @@ interface Tracking {
   approvalStatus: 'not_approved' | 'approved';
   safetyStatus: 'aman' | 'tidak_aman';
   approvedAt?: string | null;
+  routePath?: string | null;
+  routeBreaks?: unknown;
+  pauses?: PauseRecord[];
   laporan: Laporan[];
 }
 
@@ -90,6 +96,7 @@ export default function TaskDetailModal({ tugas, jenisLabel, jenisColor, isDownl
   const latestTracking = tugas.tracking?.[0] ?? null;
   const [ttdApprover, setTtdApprover] = useState<string | null>(null);
   const laporan = latestTracking?.laporan ?? [];
+  const pauseOverview = buildPauseOverview((latestTracking?.routePath ? parseRoute(latestTracking.routePath) : null) ?? [], latestTracking?.routeBreaks, latestTracking?.pauses ?? []);
   const completed = tugas.status === 'completed';
   const needsApproval = tugas.status === 'need_approval';
 
@@ -151,6 +158,8 @@ export default function TaskDetailModal({ tugas, jenisLabel, jenisColor, isDownl
               </div>
             ))}
           </div>
+
+          <PauseSummary overview={pauseOverview} />
 
           {latestTracking ? (
             <section className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">

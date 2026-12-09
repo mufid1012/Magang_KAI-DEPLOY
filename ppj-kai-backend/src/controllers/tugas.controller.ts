@@ -122,6 +122,7 @@ export const getTugasById = async (req: Request, res: Response) => {
               orderBy: { createdAt: 'desc' },
               include: { fotoLain: { orderBy: { urutan: 'asc' }, select: { id: true, urutan: true, sumber: true } } },
             },
+            pauses: { orderBy: { pausedAt: 'asc' }, select: { pausedAt: true, resumedAt: true, reason: true, note: true } },
           },
         },
       },

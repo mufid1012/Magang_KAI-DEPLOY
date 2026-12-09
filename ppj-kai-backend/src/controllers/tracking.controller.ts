@@ -661,7 +661,11 @@ export const getTelemetryDetail = async (req: Request, res: Response) => {
     const cursor = req.query.cursor === undefined ? 0 : Number(req.query.cursor);
     if (!Number.isSafeInteger(cursor) || cursor < 0) return res.status(400).json({success: false});
     const events = await prisma.speedEvent.findMany({where: {trackingId: tracking.id, id: {gt: cursor}}, orderBy: {id: 'asc'}, take: 51});
+    // Pauses ride along with the first page only; the GPS gaps they cover are already cut out server-side.
+    const pauses = cursor === 0
+      ? await prisma.trackingPause.findMany({where: {trackingId: tracking.id}, orderBy: {pausedAt: 'asc'}, select: {pausedAt: true, resumedAt: true, reason: true, note: true}})
+      : [];
     return res.json({success: true, summary: speedSummary(tracking.telemetryState as unknown as SpeedState, Date.now(), tracking.telemetryTest, tracking.telemetryLoss),
-      events: events.slice(0,50), nextCursor: events.length > 50 ? events[49]!.id : null});
+      events: events.slice(0,50), nextCursor: events.length > 50 ? events[49]!.id : null, pauses});
   } catch (error) { console.error('Telemetry detail error:', error); return res.status(500).json({success: false}); }
 };

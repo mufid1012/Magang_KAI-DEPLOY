@@ -8,6 +8,7 @@ const escapeHtml = (text: string) => text.replace(/[&<>"']/g, c => `&#${c.charCo
 import LiveSpeedList from '../admin/LiveSpeedList';
 import CollapsiblePanel from './CollapsiblePanel';
 import { TELEMETRY, REVIEW_LABEL } from '../../../../shared/telemetry';
+import { pauseBadgeText } from '../../../../shared/pauseDisplay';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { useEffect,useRef,useState } from 'react';
@@ -212,8 +213,10 @@ export default function AdminMap({ emergencies, tasks, onEmergencyClick, livePos
 
     livePositions.forEach(pos => {
       // No position for a while = screen off, app minimized or no signal. Show it grey, without pulse.
-      const lost = !pos.positionCapturedAt || Date.now() - pos.positionCapturedAt > TELEMETRY.GPS_GAP_MS;
-      const color = lost ? '#94a3b8' : petugasColor(pos.petugasNipp);
+      // A paused PPJ is shown with a "Dijeda" badge instead of the stale / no-signal status.
+      const paused = !!pos.pause;
+      const lost = !paused && (!pos.positionCapturedAt || Date.now() - pos.positionCapturedAt > TELEMETRY.GPS_GAP_MS);
+      const color = lost || paused ? '#94a3b8' : petugasColor(pos.petugasNipp);
       const initials = pos.petugasNama.substring(0, 2).toUpperCase();
       const lostSince = lost && pos.positionCapturedAt
         ? `<br><span style="font-size:10px;color:#b45309;font-weight:600">GPS terputus sejak ${new Date(pos.positionCapturedAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}</span>`
@@ -222,7 +225,7 @@ export default function AdminMap({ emergencies, tasks, onEmergencyClick, livePos
       const icon = L.divIcon({
         className: '',
         html: `<div style="position:relative;display:flex;align-items:center;justify-content:center;">
-          ${lost ? '' : `<div style="position:absolute;width:40px;height:40px;background:${color}33;border-radius:50%;animation:livePulse 2s ease-in-out infinite"></div>`}
+          ${lost || paused ? '' : `<div style="position:absolute;width:40px;height:40px;background:${color}33;border-radius:50%;animation:livePulse 2s ease-in-out infinite"></div>`}
           <div style="width:24px;height:24px;background:${color};border:3px solid white;border-radius:50%;display:flex;align-items:center;justify-content:center;z-index:10;font-size:9px;font-weight:bold;color:white;box-shadow:0 2px 8px rgba(0,0,0,0.35)">${initials}</div>
         </div><style>@keyframes livePulse{0%,100%{transform:scale(1);opacity:0.6}50%{transform:scale(1.5);opacity:0}}</style>`,
         iconSize: [40, 40],
@@ -233,6 +236,12 @@ export default function AdminMap({ emergencies, tasks, onEmergencyClick, livePos
       L.marker([pos.latitude, pos.longitude], { icon, zIndexOffset: 1000 })
         .bindTooltip(() => {
           const fresh = pos.speedAt !== null && Date.now() - pos.speedAt <= TELEMETRY.FRESH_MS;
+          if (pos.pause) return `<div style="text-align:center">
+            <b style="color:${color}">${escapeHtml(pos.petugasNama)}</b><br>
+            <span style="font-size:11px;font-weight:600;background:#e2e8f0;color:#334155;border-radius:9999px;padding:1px 8px">${escapeHtml(pauseBadgeText(pos.pause))}</span><br>
+            <span style="font-size:10px;color:#64748b">${escapeHtml(pos.jalur)}</span><br>
+            ${pos.manager !== undefined ? `<span style="font-size:10px;color:#475569">Dikelola: ${escapeHtml(managerLabel(pos.manager))}</span><br>` : ''}
+          </div>`;
           return `<div style="text-align:center">
             <b style="color:${color}">${pos.petugasNama}</b><br>
             <span>${fresh && pos.speedKmh !== null ? pos.speedKmh.toFixed(1) : "—"} km/jam · ${pos.quality}</span><br>

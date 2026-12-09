@@ -9,7 +9,7 @@ export interface Tugas { id: number; jalur: string; tanggal: string; startPointL
 
 export interface Emergency { id: number; latitude: number; longitude: number; jenisTemuan: string; deskripsi: string; foto: string | null; fotoSumber?: string | null; fotoLain?: { id: number; urutan: number; sumber: string | null }[]; _count?: { fotoLain: number }; createdAt: string; tracking?: { tugas: { jalur: string; user: { nama: string; nipp: string } } } }
 
-export interface LivePosition extends SpeedSummary { petugasNama: string; petugasNipp: string; manager?: PetugasManager | null; tugasId: number; jalur: string; latitude: number; longitude: number; updatedAt: string }
+export interface LivePosition extends SpeedSummary { pause?: { since: string; reason: string } | null; petugasNama: string; petugasNipp: string; manager?: PetugasManager | null; tugasId: number; jalur: string; latitude: number; longitude: number; updatedAt: string }
 
 export interface RegisteredMapLocation { id: number; name: string; address: string | null; latitude: number; longitude: number }
 
