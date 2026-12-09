@@ -122,10 +122,9 @@ export default function TrackingPage() {
   const [endGalleryHint, setEndGalleryHint] = useState(false);
   const endFileInputRef = useRef<HTMLInputElement>(null);
   const [isStopping, setIsStopping] = useState(false);
+  const stopConfirmRef = useRef(false);
 
   const { active: cameraActive, videoRef: videoRef, open: openCamera, stop: stopCamera, capture: capturePhoto } = useCamera('user', (photo) => setSelfie(photo), () => setGalleryHint(true));
-
-
 
   const { active: endCameraActive, videoRef: endVideoRef, open: openEndCamera, stop: stopEndCamera, capture: captureEndPhoto } = useCamera('user', (photo) => setEndSelfie(photo), () => setEndGalleryHint(true));
 
@@ -956,12 +955,13 @@ export default function TrackingPage() {
 
               {/* Photo Section */}
               <PhotoPicker photos={emergencyPhotos} onChange={setEmergencyPhotos} facingMode="environment" tone="error" />
+              <span className="text-[11px] text-on-surface-variant">📍 {gpsPos ? `${gpsPos.lat.toFixed(5)}, ${gpsPos.lng.toFixed(5)}` : 'GPS tidak tersedia'}</span>
             </div>
             <div className="p-md bg-surface-container-lowest border-t border-surface-variant flex gap-md">
               <button onClick={() => setIsEmergencyModalOpen(false)} className="flex-1 py-3 rounded-xl border border-outline text-on-surface font-label-sm hover:bg-surface-container-low">Batal</button>
               <button onClick={handleKirimLaporan} disabled={isSubmittingLaporan} className="flex-[2] py-3 rounded-xl bg-error text-on-error font-label-sm flex items-center justify-center gap-sm shadow-sm disabled:opacity-70">
                 <span className="material-symbols-outlined" style={{ fontVariationSettings: "'FILL' 1" }}>send</span>
-                {isSubmittingLaporan ? 'Mengirim...' : 'Kirim Laporan'}
+                {isSubmittingLaporan ? (uploadProgress ? `Mengunggah foto ${uploadProgress.i} dari ${uploadProgress.n}…` : 'Mengirim...') : 'Kirim Laporan'}
               </button>
             </div>
           </div>
@@ -1109,8 +1109,12 @@ export default function TrackingPage() {
                 onClick={async () => {
                   if (!testMode && !(endSelfie?.data && ttdPetugas)) return;
                   const unsent = unsentPhotos.flatMap(u => u.photos).filter(p => p.status !== 'done').length;
-                  if (unsent > 0 && !(await showConfirm(`Masih ada ${unsent} foto laporan yang belum terkirim. Tetap selesaikan inspeksi?`))) return;
-                  handleStopTracking();
+                  if (stopConfirmRef.current) return;
+                  stopConfirmRef.current = true;
+                  try {
+                    if (unsent > 0 && !(await showConfirm(`Masih ada ${unsent} foto laporan yang belum terkirim. Tetap selesaikan inspeksi?`))) return;
+                    await handleStopTracking();
+                  } finally { stopConfirmRef.current = false; }
                 }}
                 disabled={(!testMode && (!endSelfie?.data || !withinEndGeofence || !ttdPetugas)) || isStopping}
                 className="flex-[2] py-3 rounded-xl bg-error text-on-error font-label-sm flex items-center justify-center gap-sm shadow-sm disabled:opacity-50"
