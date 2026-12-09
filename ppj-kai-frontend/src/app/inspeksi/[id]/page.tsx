@@ -115,11 +115,11 @@ export default function TrackingPage() {
   const endFileInputRef = useRef<HTMLInputElement>(null);
   const [isStopping, setIsStopping] = useState(false);
 
-  const { active: cameraActive, videoRef: videoRef, open: openCamera, stop: stopCamera, capture: capturePhoto } = useCamera('user', setSelfieDataUrl);
+  const { active: cameraActive, videoRef: videoRef, open: openCamera, stop: stopCamera, capture: capturePhoto } = useCamera('user', (photo) => setSelfieDataUrl(photo.data));
 
-  const { active: emergencyCameraActive, videoRef: emergencyVideoRef, open: openEmergencyCamera, stop: stopEmergencyCamera, capture: captureEmergencyPhoto } = useCamera('environment', setEmergencyPhoto);
+  const { active: emergencyCameraActive, videoRef: emergencyVideoRef, open: openEmergencyCamera, stop: stopEmergencyCamera, capture: captureEmergencyPhoto } = useCamera('environment', (photo) => setEmergencyPhoto(photo.data));
 
-  const { active: endCameraActive, videoRef: endVideoRef, open: openEndCamera, stop: stopEndCamera, capture: captureEndPhoto } = useCamera('user', setEndSelfieDataUrl);
+  const { active: endCameraActive, videoRef: endVideoRef, open: openEndCamera, stop: stopEndCamera, capture: captureEndPhoto } = useCamera('user', (photo) => setEndSelfieDataUrl(photo.data));
 
   // Temporary deployment-testing bypass. Set the environment variable to false to hide it.
   const [testMode, setTestMode] = useState(false);

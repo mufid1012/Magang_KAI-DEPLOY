@@ -2,8 +2,9 @@
 import { useCallback,useEffect,useRef,useState } from 'react';
 import { CameraSession } from '../lib/cameraSession';
 import { showToast } from '../lib/toast';
+import { compressImage, type PickedPhoto } from '../lib/imageCompress';
 
-export function useCamera(facingMode: 'user' | 'environment', onCapture: (image: string) => void) {
+export function useCamera(facingMode: 'user' | 'environment', onCapture: (photo: PickedPhoto) => void, onError?: () => void) {
   const [active, setActive] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
   const session = useRef(new CameraSession());
@@ -12,7 +13,7 @@ export function useCamera(facingMode: 'user' | 'environment', onCapture: (image:
     try {
       const stream = await session.current.open(() => navigator.mediaDevices.getUserMedia({ video: { facingMode } }));
       if (stream) setActive(true);
-    } catch { showToast('Tidak dapat mengakses kamera.', 'error'); }
+    } catch { showToast('Kamera tidak dapat dibuka. Gunakan tombol Galeri.', 'error'); onError?.(); }
   };
   useEffect(() => {
     if (!active || !videoRef.current || !session.current.stream) return;
@@ -22,13 +23,16 @@ export function useCamera(facingMode: 'user' | 'environment', onCapture: (image:
     return () => { video.srcObject = null; };
   }, [active]);
   useEffect(() => { const current = session.current; return () => current.stop(); }, []);
-  const capture = () => {
+  const capture = async () => {
     const video = videoRef.current;
     if (!video?.videoWidth || !video.videoHeight) return;
     const canvas = document.createElement('canvas');
     canvas.width = video.videoWidth; canvas.height = video.videoHeight;
     canvas.getContext('2d')?.drawImage(video, 0, 0);
-    onCapture(canvas.toDataURL('image/jpeg', 0.7));
+    try {
+      const data = await compressImage(canvas);
+      onCapture({ data, sumber: 'kamera' });
+    } catch { showToast('Foto gagal diproses. Coba ambil ulang.', 'error'); }
     stop();
   };
   return { active, videoRef, open, stop, capture };
