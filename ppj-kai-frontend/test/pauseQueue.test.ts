@@ -152,3 +152,16 @@ test('applySentAction keeps the screen paused once the queue is empty', () => {
   const stale = applySentAction([sentPause], resume(t0 + 4000), null);
   assert.equal(currentPause(stale, []), null);
 });
+
+test('queue keeps action on 401/403', async () => {
+  for (const status of [401, 403]) {
+    const storage = new MemoryStorage();
+    const q = new PauseQueue(KEY, storage);
+    q.push(pause(t0)); q.push(resume(t0 + 1000));
+    let calls = 0;
+    assert.equal(await q.flush(async () => { calls++; throw httpError(status); }), 'retry', String(status));
+    assert.equal(calls, 1);
+    assert.deepEqual(q.actions.map(a => a.type), ['pause', 'resume']);
+    assert.deepEqual(new PauseQueue(KEY, storage).actions.map(a => a.type), ['pause', 'resume']);
+  }
+});

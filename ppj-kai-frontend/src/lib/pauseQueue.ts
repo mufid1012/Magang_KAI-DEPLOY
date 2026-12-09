@@ -22,8 +22,10 @@ function validAction(a: unknown): a is PauseAction {
 function httpResponse(err: unknown) {
   return (err as { response?: { status?: number; data?: { code?: string } } } | null)?.response;
 }
-/** 4xx that can never succeed on replay (408 timeout and 429 rate limit can). */
-const permanent = (status: number) => status >= 400 && status < 500 && status !== 408 && status !== 429;
+/** 4xx that can never succeed on replay. 401/403 (login expired; the action must survive re-login),
+ *  408 timeout and 429 rate limit can succeed later. */
+const RETRYABLE_4XX = new Set([401, 403, 408, 429]);
+const permanent = (status: number) => status >= 400 && status < 500 && !RETRYABLE_4XX.has(status);
 
 /**
  * Pause/resume actions waiting for the server, kept in localStorage per API, account and tracking.
@@ -78,7 +80,7 @@ export class PauseQueue {
         const res = httpResponse(err);
         // Any 409: the session ended (force-stopped or finished); nothing in the queue can be applied.
         if (res?.status === 409) { this.closedByForceStop = res.data?.code === FORCE_STOPPED; this.actions = []; this.save(); return 'closed'; }
-        // Network errors, 5xx, 408, 429: keep order and try later. Never skip ahead.
+        // Network errors, 5xx, 401, 403, 408, 429: keep order and try later. Never skip ahead.
         if (res?.status === undefined || !permanent(res.status)) return 'retry';
         // Other 4xx: this action can never succeed, drop it and continue in order.
       }
