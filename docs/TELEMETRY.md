@@ -94,6 +94,20 @@ Upload dan polling masing-masing sepuluh detik berarti keterlambatan monitoring 
 
 Screen Wake Lock memakai feature detection, request saat tracking aktif/visible, release saat hidden/unmount dan menangani release/kegagalan browser. Halaman harus tetap terbuka selama tugas. **Wake Lock tidak menjamin background tracking**; pindah aplikasi atau layar terkunci dapat menghentikan callback. Tidak ada perubahan native/PWA atau layanan berbayar.
 
+## Jeda inspeksi (revisi 09-12-2026)
+
+PPJ dapat menjeda tugas (tabel `tracking_pause`, status tetap `started`). Selama jeda GPS boleh mati, sehingga celah GPS yang berada di dalam jeda dipotong dan tidak dihitung (`loadGpsGaps` mengurangi jeda); durasi tugas juga dikurangi total jeda. Rute server (`serverRoute`) diputus pada sampel pertama setelah jeda berakhir dan indeksnya disimpan di `route_breaks`, sehingga peta tidak menarik garis lurus melewati jeda.
+
+Tanda QC baru (ambang di `src/lib/qcReview.ts`):
+
+| Tanda | Syarat | Ambang |
+|---|---|---|
+| `pindah_saat_jeda` | posisi lanjut berjarak dari posisi jeda | > 200 m (`PAUSE_MOVE_M`) |
+| `pindah_cepat_saat_jeda` | perpindahan itu terjadi lebih cepat dari | 12 km/jam (`PAUSE_SPEED_KMH`), kemungkinan naik kendaraan |
+| `jeda_lama` | total jeda sesi | >= 120 menit (`PAUSE_LONG_MIN`) |
+
+Tanda hanya indikasi untuk ditinjau QC, tanpa konsekuensi otomatis.
+
 ## Volume, retensi, dan hasil pengujian
 
 Target satu sampel/5 detik = 720/jam atau 5.760/shift delapan jam per PPJ. Contoh 100 PPJ dengan satu shift/hari: 576.000 baris/hari. Perkiraan anggaran 200–400 byte/baris termasuk overhead/index memberi sekitar 115–230 MB/hari; **ini perkiraan kapasitas**, bukan ukuran disk terukur. Ukur tabel/index/backup pada deployment sebenarnya. Disk juga menampung kejadian dan state kecil per sesi.
