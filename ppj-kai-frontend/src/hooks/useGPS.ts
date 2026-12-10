@@ -41,7 +41,7 @@ export function useGPS(enabled = true) {
       let disposed = false, watcherId: string | null = null;
       const watcher = plugin.addWatcher({
         backgroundTitle: 'Tracking inspeksi PPJ aktif',
-        backgroundMessage: 'Lokasi tetap dicatat walau layar mati.',
+        backgroundMessage: 'Lokasi tetap dicatat walau layar mati. Jangan tutup aplikasi dari daftar aplikasi terbaru.',
         requestPermissions: true, stale: false, distanceFilter: 0,
       }, (location, err) => {
         if (err) { setError(err.code === 'NOT_AUTHORIZED' ? 'Izin lokasi ditolak. Aktifkan izin lokasi aplikasi PPJ KAI di pengaturan HP.' : err.message || 'GPS bermasalah'); return; }
