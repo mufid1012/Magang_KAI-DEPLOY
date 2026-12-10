@@ -498,8 +498,9 @@ export default function TrackingPage() {
   };
 
   // Report location: live GPS, else (GPS is off while paused) pause point, last route point, task start point.
+  // While paused useGPS keeps its last pre-pause fix, which is stale (the PPJ may have moved), so it is skipped.
   const reportLocation = (): { lat: number; lng: number; approx: string } | null => {
-    if (gpsPos) return { lat: gpsPos.lat, lng: gpsPos.lng, approx: '' };
+    if (gpsPos && !isPaused) return { lat: gpsPos.lat, lng: gpsPos.lng, approx: '' };
     const p = pausePointRef.current;
     if (p) return { lat: p[0], lng: p[1], approx: ' (lokasi perkiraan: titik jeda, GPS belum tersedia)' };
     const last = routeRef.current.route.at(-1);
