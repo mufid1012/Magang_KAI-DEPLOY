@@ -5,6 +5,7 @@
  */
 import https from 'https';
 import http from 'http';
+import { normalizeBreaks, splitRoute } from '../../../shared/pause';
 
 let createCanvas: any;
 let loadImage: any;
@@ -114,9 +115,9 @@ function drawPin(ctx: any, x: number, y: number, radius: number, fill: string, s
 export async function renderStaticMap(
   route: LatLng[],
   markers: MapMarker[] = [],
-  options: { width?: number; height?: number; scale?: number; routeColor?: string } = {},
+  options: { width?: number; height?: number; scale?: number; routeColor?: string; breaks?: number[] } = {},
 ): Promise<StaticMapResult | null> {
-  const { width = 690, height = 380, scale = 1.5, routeColor = '#004482' } = options;
+  const { width = 690, height = 380, scale = 1.5, routeColor = '#004482', breaks = [] } = options;
   const allPoints: LatLng[] = [...route, ...markers.map(m => [m.lat, m.lng] as LatLng)];
   if (!canvasAvailable || allPoints.length === 0) return null;
 
@@ -152,15 +153,33 @@ export async function renderStaticMap(
 
     // Route: white casing under the colored line keeps it legible over busy tiles.
     if (route.length >= 2) {
-      const path = route.map(([lat, lng]) => project(lat, lng));
-      for (const [color, lineWidth] of [['#ffffff', 7], [routeColor, 4]] as const) {
+      const validBreaks = normalizeBreaks(breaks, route.length) ?? [];
+      for (const segment of splitRoute(route, validBreaks)) {
+        if (segment.length < 2) continue;
+        const path = segment.map(([lat, lng]) => project(lat, lng));
+        for (const [color, lineWidth] of [['#ffffff', 7], [routeColor, 4]] as const) {
+          ctx.beginPath();
+          ctx.strokeStyle = color;
+          ctx.lineWidth = lineWidth;
+          ctx.lineJoin = 'round';
+          ctx.lineCap = 'round';
+          path.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
+          ctx.stroke();
+        }
+      }
+      // Paused stretch (not inspected): grey dashed connector between segments.
+      for (const b of validBreaks) {
+        const [x1, y1] = project(route[b - 1]![0], route[b - 1]![1]);
+        const [x2, y2] = project(route[b]![0], route[b]![1]);
         ctx.beginPath();
-        ctx.strokeStyle = color;
-        ctx.lineWidth = lineWidth;
-        ctx.lineJoin = 'round';
-        ctx.lineCap = 'round';
-        path.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
+        ctx.strokeStyle = '#9aa0a6';
+        ctx.lineWidth = 3;
+        ctx.lineCap = 'butt';
+        ctx.setLineDash([8, 6]);
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
         ctx.stroke();
+        ctx.setLineDash([]);
       }
     }
 

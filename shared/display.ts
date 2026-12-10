@@ -20,3 +20,4 @@ export function petugasColor(nipp: string): string {
 export const KENDALA_PPJ_KEY = 'kendala_ppj';
 export const KENDALA_PPJ_LABEL = 'Kendala PPJ';
 export const KENDALA_REASONS = ['Sakit / kondisi fisik', 'HP / baterai bermasalah', 'Cuaca / kondisi jalur', 'Lainnya'] as const;
+export const PAUSE_REASONS = ['Hujan deras', 'Petir', 'Cuaca buruk lainnya', 'Kondisi tidak aman lainnya'] as const;

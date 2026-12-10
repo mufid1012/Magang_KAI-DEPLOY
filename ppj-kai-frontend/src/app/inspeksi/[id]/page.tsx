@@ -6,6 +6,13 @@ import { TELEMETRY, type SpeedState } from '../../../../../shared/telemetry';
 import { TelemetryCard, type TelemetryHandle } from '../../../components/TelemetryCard';
 import ActionMenu from '../../../components/inspeksi/ActionMenu';
 import KendalaModal from '../../../components/inspeksi/KendalaModal';
+import PhotoPicker from '../../../components/inspeksi/PhotoPicker';
+import PauseSheet from '../../../components/inspeksi/PauseSheet';
+import PausedScreen from '../../../components/inspeksi/PausedScreen';
+import { applySentAction, currentPause, mergePauses, PauseQueue, type PauseAction, type ServerPause } from '../../../lib/pauseQueue';
+import { appendRoutePoint, compactRouteWithBreaks, normalizeBreaks, pausedMs, routeSummary, type RouteDraft } from '../../../../../shared/pause';
+import { buildPauseOverview } from '../../../../../shared/pauseDisplay';
+import { uploadPending, type DraftPhoto } from '../../../lib/laporanPhotos';
 import SignaturePad from '../../../components/common/SignaturePad';
 import { useBackgroundGap } from '../../../hooks/useBackgroundGap';
 import { showConfirm } from '../../../lib/confirm';
@@ -15,8 +22,8 @@ import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useParams,useRouter } from 'next/navigation';
 import React,{ useCallback,useEffect,useMemo,useRef,useState } from 'react';
-import { compactRoute } from '../../../../../shared/route';
 import { useCamera } from '../../../hooks/useCamera';
+import { compressImage, isSupportedImageType, UNSUPPORTED_PHOTO_MESSAGE, type PickedPhoto } from '../../../lib/imageCompress';
 import { isNativeApp, useGPS } from '../../../hooks/useGPS';
 import api from '../../../lib/api';
 import { playNotification,speakAnnouncement,unlockNotificationAudio } from '../../../lib/audio';
@@ -24,6 +31,9 @@ import { showToast } from '../../../lib/toast';
 import { categoryClass } from '@/lib/categoryLevel';
 
 const DynamicMap = dynamic(() => import('../../../components/map/DynamicMap'), { ssr: false });
+/** Resuming farther than this from the pause point shows an informational notice. */
+const RESUME_CONFIRM_M = 200;
+const PAUSE_REQUEST_TIMEOUT_MS = 15_000;
 
 interface Tugas {
   status: string;
@@ -56,7 +66,6 @@ interface NearbyWarning { startPointName: string; endPointName: string; trainDir
 export default function TrackingPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
-  const { position: gpsPos, error: gpsError } = useGPS();
 
   const [status, setStatus] = useState<'pending' | 'active'>('pending');
   const [tugas, setTugas] = useState<Tugas | null>(null);
@@ -65,15 +74,34 @@ export default function TrackingPage() {
   const telemetryRef = useRef<TelemetryHandle | null>(null);
   const [initialTelemetryState, setInitialTelemetryState] = useState<SpeedState | null>(null);
   const routeSampleAt = useRef(0);
-  const pathRef = useRef<[number, number][]>([]);
   const [loading, setLoading] = useState(true);
-  const [trackPath, setTrackPath] = useState<[number, number][]>([]);
+  // Route with pause breaks; the ref mirrors state for timers, handlers and pagehide.
+  const [routeDraft, setRouteDraft] = useState<RouteDraft>({ route: [], breaks: [], breakPending: false });
+  const routeRef = useRef(routeDraft);
+  const setRoute = useCallback((next: RouteDraft) => { routeRef.current = next; setRouteDraft(next); }, []);
+  const trackPath = routeDraft.route;
+
+  // Pause: server pauses + local queue (sent in order once online). GPS and timer stop while paused.
+  const [serverPauses, setServerPauses] = useState<ServerPause[]>([]);
+  const [queuedPauses, setQueuedPauses] = useState<PauseAction[]>([]);
+  const [pauseStorageError, setPauseStorageError] = useState(false);
+  const [pauseSheetOpen, setPauseSheetOpen] = useState(false);
+  const pauseQueueRef = useRef<{ queue: PauseQueue; trackingId: number; token: string } | null>(null);
+  const resumedAtRef = useRef(0);
+  // Position recorded when Jeda was pressed; the resume notice measures from here. Saved with the route.
+  const pausePointRef = useRef<[number, number] | null>(null);
+  const pauseClosedRef = useRef(false);
+  const activePause = useMemo(() => currentPause(serverPauses, queuedPauses), [serverPauses, queuedPauses]);
+  const pauseIntervals = useMemo(() => mergePauses(serverPauses, queuedPauses), [serverPauses, queuedPauses]);
+  const isPaused = status === 'active' && activePause !== null;
+  // GPS waits for the task (and restored pause) to load so a reopened paused session never starts the watcher.
+  const { position: gpsPos, error: gpsError } = useGPS(!loading && !isPaused);
   const [trainAlert, setTrainAlert] = useState<TrainAlert | null>(null);
   const [nearbyWarning, setNearbyWarning] = useState<NearbyWarning | null>(null);
   const [sendingWarning, setSendingWarning] = useState(false);
   const [isKendalaOpen, setIsKendalaOpen] = useState(false);
   const [ttdPetugas, setTtdPetugas] = useState<string | null>(null);
-  const { lastGapMs, dismiss: dismissGap } = useBackgroundGap(status === 'active' && !isNativeApp()); // The app keeps GPS running in the background.
+  const { lastGapMs, dismiss: dismissGap } = useBackgroundGap(status === 'active' && !isPaused && !isNativeApp()); // The app keeps GPS running in the background.
   const seenTrainAlerts = useRef<Set<number>>(new Set());
   const seenNearbyWarnings = useRef<Set<number>>(new Set());
   const gpsPosRef = useRef(gpsPos);
@@ -87,7 +115,8 @@ export default function TrackingPage() {
   // Identity Verification
   const [isVerified, setIsVerified] = useState(false);
   const [verifyModalOpen, setVerifyModalOpen] = useState(false);
-  const [selfieDataUrl, setSelfieDataUrl] = useState<string | null>(null);
+  const [selfie, setSelfie] = useState<PickedPhoto | null>(null);
+  const [galleryHint, setGalleryHint] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Emergency Modal
@@ -96,7 +125,10 @@ export default function TrackingPage() {
   const [jenisTemuan, setJenisTemuan] = useState('');
   const [deskripsi, setDeskripsi] = useState('');
   const [isSubmittingLaporan, setIsSubmittingLaporan] = useState(false);
-  const [emergencyPhoto, setEmergencyPhoto] = useState<string | null>(null);
+  const [emergencyPhotos, setEmergencyPhotos] = useState<DraftPhoto[]>([]);
+  const [unsentPhotos, setUnsentPhotos] = useState<{ laporanId: number; photos: DraftPhoto[] }[]>([]);
+  const [uploadProgress, setUploadProgress] = useState<{ i: number; n: number } | null>(null);
+  const [retrying, setRetrying] = useState(false);
 
   // Dynamic emergency categories from API
   const [emergencyCategories, setEmergencyCategories] = useState<{ key: string; icon: string; label: string; color: string }[]>([
@@ -111,15 +143,15 @@ export default function TrackingPage() {
 
   // Stop Confirmation Modal
   const [showStopModal, setShowStopModal] = useState(false);
-  const [endSelfieDataUrl, setEndSelfieDataUrl] = useState<string | null>(null);
+  const [endSelfie, setEndSelfie] = useState<PickedPhoto | null>(null);
+  const [endGalleryHint, setEndGalleryHint] = useState(false);
   const endFileInputRef = useRef<HTMLInputElement>(null);
   const [isStopping, setIsStopping] = useState(false);
+  const stopConfirmRef = useRef(false);
 
-  const { active: cameraActive, videoRef: videoRef, open: openCamera, stop: stopCamera, capture: capturePhoto } = useCamera('user', setSelfieDataUrl);
+  const { active: cameraActive, videoRef: videoRef, open: openCamera, stop: stopCamera, capture: capturePhoto } = useCamera('user', (photo) => setSelfie(photo), () => setGalleryHint(true));
 
-  const { active: emergencyCameraActive, videoRef: emergencyVideoRef, open: openEmergencyCamera, stop: stopEmergencyCamera, capture: captureEmergencyPhoto } = useCamera('environment', setEmergencyPhoto);
-
-  const { active: endCameraActive, videoRef: endVideoRef, open: openEndCamera, stop: stopEndCamera, capture: captureEndPhoto } = useCamera('user', setEndSelfieDataUrl);
+  const { active: endCameraActive, videoRef: endVideoRef, open: openEndCamera, stop: stopEndCamera, capture: captureEndPhoto } = useCamera('user', (photo) => setEndSelfie(photo), () => setEndGalleryHint(true));
 
   // Temporary deployment-testing bypass. Set the environment variable to false to hide it.
   const [testMode, setTestMode] = useState(false);
@@ -127,7 +159,6 @@ export default function TrackingPage() {
 
   // localStorage key for persisting tracking session
   const STORAGE_KEY = `tracking_session_v2:${api.defaults.baseURL}:${params.id}`;
-  useEffect(() => { pathRef.current = trackPath; }, [trackPath]);
 
   // Fetch dynamic emergency categories from API
   useEffect(() => {
@@ -140,36 +171,53 @@ export default function TrackingPage() {
 
 
   // The legacy route is selected at most once per target interval; speed has its own state.
+  // After Lanjutkan the first point starts a new segment (appendRoutePoint), even after minutes without a fix.
   useEffect(() => {
-    if (status !== 'active' || !gpsPos || gpsPos.accuracy > TELEMETRY.MAX_ACCURACY_M
+    if (status !== 'active' || isPaused || !gpsPos || gpsPos.accuracy > TELEMETRY.MAX_ACCURACY_M
       || Date.now() - gpsPos.timestamp > TELEMETRY.FRESH_MS
       || gpsPos.timestamp - routeSampleAt.current < TELEMETRY.TELEMETRY_SAMPLE_INTERVAL_MS) return;
+    const prev = routeRef.current;
+    if (prev.breakPending && gpsPos.timestamp < resumedAtRef.current) return; // last fix from before the pause
     routeSampleAt.current = gpsPos.timestamp;
-    setTrackPath(prev => compactRoute([...prev, [gpsPos.lat, gpsPos.lng]]));
-  }, [gpsPos, status]);
+    const next = appendRoutePoint(prev, [gpsPos.lat, gpsPos.lng]);
+    setRoute({ ...compactRouteWithBreaks(next.route, next.breaks), breakPending: false });
+    const pausePoint = prev.breakPending ? (pausePointRef.current ?? prev.route.at(-1)) : undefined;
+    if (prev.breakPending) pausePointRef.current = null;
+    if (pausePoint) {
+      const moved = haversineM(pausePoint[0], pausePoint[1], gpsPos.lat, gpsPos.lng);
+      if (moved > RESUME_CONFIRM_M) void showConfirm(`Anda ±${(moved / 1000).toFixed(1).replace('.', ',')} km dari titik jeda. Bagian ini tercatat tidak diinspeksi.`, 'Lanjut dari lokasi lain');
+    }
+  }, [gpsPos, status, isPaused, setRoute]);
+  const persistRoute = useCallback(() => {
+    if (!trackingId) return;
+    const { route, breaks, breakPending } = routeRef.current;
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ trackingId, trackPath: route, routeBreaks: breaks, breakPending, pausePoint: pausePointRef.current })); }
+    catch { showToast('Jejak peta lokal gagal disimpan. Periksa ruang penyimpanan.', 'warning'); }
+  }, [trackingId, STORAGE_KEY]);
   useEffect(() => {
     if (status !== 'active' || !trackingId) return;
-    const persist = () => {
-      try { localStorage.setItem(STORAGE_KEY, JSON.stringify({trackingId, trackPath: pathRef.current})); }
-      catch { showToast('Jejak peta lokal gagal disimpan. Periksa ruang penyimpanan.', 'warning'); }
-    };
-    const timer = window.setInterval(persist, 30000);
-    window.addEventListener('pagehide', persist);
-    return () => { window.clearInterval(timer); window.removeEventListener('pagehide', persist); };
-  }, [status, trackingId, STORAGE_KEY]);
+    const timer = window.setInterval(persistRoute, 30000);
+    window.addEventListener('pagehide', persistRoute);
+    return () => { window.clearInterval(timer); window.removeEventListener('pagehide', persistRoute); };
+  }, [status, trackingId, persistRoute]);
 
-  // Timer tick
+  // Timer: elapsed = now - start - paused time; it does not tick while paused.
   useEffect(() => {
-    if (status === 'active') {
-      timerRef.current = setInterval(() => setElapsed(p => p + 1), 1000);
-    }
+    if (status !== 'active' || !telemetryStartedAt) return;
+    const tick = () => {
+      const now = Date.now();
+      setElapsed(Math.max(0, Math.floor((now - telemetryStartedAt - pausedMs(pauseIntervals, telemetryStartedAt, now)) / 1000)));
+    };
+    tick();
+    if (isPaused) return;
+    timerRef.current = setInterval(tick, 1000);
     return () => { if (timerRef.current) clearInterval(timerRef.current); };
-  }, [status]);
+  }, [status, telemetryStartedAt, pauseIntervals, isPaused]);
 
   // Poll jadwal kereta saat tracking aktif. Setiap jadwal dibunyikan satu kali
   // per sesi halaman agar PPJ tidak menerima alarm berulang tanpa henti.
   useEffect(() => {
-    if (status !== 'active') return;
+    if (status !== 'active' || isPaused) return;
     const checkTrainAlerts = async () => {
       try {
         const res = await api.get('/tracking/train-alerts');
@@ -185,11 +233,11 @@ export default function TrackingPage() {
     void checkTrainAlerts();
     const interval = window.setInterval(checkTrainAlerts, 30000);
     return () => window.clearInterval(interval);
-  }, [status]);
+  }, [status, isPaused]);
 
   // Poll warning dari PPJ lain berdasarkan posisi GPS terakhir.
   useEffect(() => {
-    if (status !== 'active') return;
+    if (status !== 'active' || isPaused) return;
     const checkNearbyWarnings = async () => {
       const position = gpsPosRef.current;
       if (!position) return;
@@ -207,7 +255,58 @@ export default function TrackingPage() {
     void checkNearbyWarnings();
     const interval = window.setInterval(checkNearbyWarnings, 10000);
     return () => window.clearInterval(interval);
-  }, [status, params.id]);
+  }, [status, isPaused, params.id]);
+
+  /** Pause queue per API, account and tracking (like telemetry); replayed only with the same account token. */
+  const openPauseQueue = useCallback((id: number): PauseAction[] => {
+    pauseQueueRef.current = null;
+    try {
+      const token = localStorage.getItem('token');
+      const user = JSON.parse(localStorage.getItem('user') || 'null') as { id?: number } | null;
+      if (!user?.id || !token) throw new Error('Akun tidak tersedia');
+      const base = new URL(api.defaults.baseURL!, window.location.href).href;
+      const queue = new PauseQueue(`pause_queue_v1:${base}:${user.id}:${id}`, localStorage);
+      pauseClosedRef.current = false;
+      pauseQueueRef.current = { queue, trackingId: id, token };
+      setPauseStorageError(queue.storageError);
+      return [...queue.actions];
+    } catch { setPauseStorageError(true); return []; }
+  }, []);
+
+  /** Send queued pause/resume strictly in order; stops at the first failure. */
+  const syncPauses = useCallback(async (): Promise<'done' | 'retry' | 'closed'> => {
+    const holder = pauseQueueRef.current;
+    if (!holder || !holder.queue.actions.length) return 'done';
+    const { queue, trackingId: id, token } = holder;
+    const result = await queue.flush(async action => {
+      if (pauseQueueRef.current !== holder || localStorage.getItem('token') !== token) throw new Error('Akun/sesi berubah');
+      const res = action.type === 'pause'
+        ? await api.post(`/tracking/pause/${id}`, { reason: action.reason, note: action.note, lat: action.lat, lng: action.lng, pausedAt: action.at }, { timeout: PAUSE_REQUEST_TIMEOUT_MS })
+        : await api.post(`/tracking/resume/${id}`, { lat: action.lat, lng: action.lng, resumedAt: action.at }, { timeout: PAUSE_REQUEST_TIMEOUT_MS });
+      const data = res.data?.data as { pausedAt: string; resumedAt: string | null; reason: string } | null | undefined;
+      setServerPauses(prev => applySentAction(prev, action, data ? { pausedAt: String(data.pausedAt), resumedAt: data.resumedAt ? String(data.resumedAt) : null, reason: String(data.reason) } : null));
+    });
+    if (pauseQueueRef.current !== holder) return result;
+    setQueuedPauses([...queue.actions]);
+    setPauseStorageError(queue.storageError);
+    // Concurrent awaiters share one flush; react to 'closed' only once.
+    if (result === 'closed' && !pauseClosedRef.current) {
+      pauseClosedRef.current = true;
+      showToast(queue.closedByForceStop ? 'Inspeksi ini sudah dihentikan oleh pengelola.' : 'Sesi inspeksi sudah berakhir.', 'error');
+      router.replace(`/inspeksi/${params.id}/selesai`);
+    }
+    return result;
+  }, [router, params.id]);
+
+  // Try right away, every 10 s and when the connection returns.
+  useEffect(() => {
+    if (status !== 'active' || !trackingId) return;
+    const run = () => { if (navigator.onLine) void syncPauses(); };
+    run();
+    const timer = window.setInterval(run, 10_000);
+    window.addEventListener('online', run);
+    return () => { window.clearInterval(timer); window.removeEventListener('online', run); };
+  }, [status, trackingId, syncPauses]);
 
   const fetchTugasDetail = useCallback(async () => {
     try {
@@ -239,6 +338,9 @@ export default function TrackingPage() {
           setInitialTelemetryState(trackRes.data.telemetryState);
           setTestMode(trackRes.data.telemetryTest === true);
           setTrackingId(trackRes.data.trackingId);
+          // Pauses from the server plus the local queue: a pause shows the paused screen at once, GPS stays off.
+          setServerPauses(Array.isArray(trackRes.data.pauses) ? trackRes.data.pauses : []);
+          setQueuedPauses(openPauseQueue(trackRes.data.trackingId));
           setStatus('active');
           setElapsed(secondsElapsed > 0 ? secondsElapsed : 0);
           setIsVerified(true);
@@ -249,7 +351,9 @@ export default function TrackingPage() {
             if (saved) {
               const session = JSON.parse(saved);
               if (session.trackingId === trackRes.data.trackingId && Array.isArray(session.trackPath) && session.trackPath.length > 0) {
-                setTrackPath(session.trackPath);
+                setRoute({ route: session.trackPath, breaks: normalizeBreaks(session.routeBreaks, session.trackPath.length) ?? [], breakPending: session.breakPending === true });
+                const p = session.pausePoint;
+                pausePointRef.current = Array.isArray(p) && p.length === 2 && p.every((n: unknown) => typeof n === 'number' && Number.isFinite(n)) ? [p[0], p[1]] : null;
               }
             }
           } catch { /* path will just restart from current position */ }
@@ -257,7 +361,7 @@ export default function TrackingPage() {
       }
     } catch (err) { console.error(err); }
     finally { setLoading(false); }
-  }, [params.id, router, STORAGE_KEY]);
+  }, [params.id, router, STORAGE_KEY, openPauseQueue, setRoute]);
 
   useEffect(() => { void fetchTugasDetail(); }, [fetchTugasDetail]);
 
@@ -282,7 +386,8 @@ export default function TrackingPage() {
       const res = await api.post(`/tracking/start/${params.id}`, {
         lat: startLat,
         lng: startLng,
-        fotoAwal: selfieDataUrl,
+        fotoAwal: selfie?.data,
+        fotoAwalSumber: selfie?.sumber,
         bypassMode: testMode,
       });
       const newTrackingId = res.data.trackingId;
@@ -291,15 +396,19 @@ export default function TrackingPage() {
       const initialPath: [number, number][] = [[startLat, startLng]];
 
       setTrackingId(newTrackingId);
+      setServerPauses([]);
+      setQueuedPauses(openPauseQueue(newTrackingId));
       setStatus('active');
       setElapsed(0);
-      setTrackPath(initialPath);
+      setRoute({ route: initialPath, breaks: [], breakPending: false });
+      pausePointRef.current = null;
 
       // Persist session to localStorage
       try { localStorage.setItem(STORAGE_KEY, JSON.stringify({
         trackingId: newTrackingId,
         startedAt,
         trackPath: initialPath,
+        routeBreaks: [],
       })); } catch { showToast('Sesi dimulai, tetapi jejak peta lokal gagal disimpan.', 'warning'); }
     } catch (err: unknown) {
       console.error('Failed to start tracking', err);
@@ -322,9 +431,15 @@ export default function TrackingPage() {
     if (stopLat == null || stopLng == null) { showToast('Tidak ada posisi GPS yang tersedia.', 'warning'); return; }
     try {
       setIsStopping(true);
+      // Pending pause/resume go first so the server closes them with the phone's times.
+      const pauseResult = await syncPauses();
+      if (pauseResult === 'closed') return;
+      if (pauseResult === 'retry' || pauseQueueRef.current?.queue.actions.length) throw new Error('Jeda belum tersinkron');
       if (!telemetryRef.current) throw new Error('Telemetri belum siap');
       const telemetryFinal = await telemetryRef.current.flush();
-      await api.post(`/tracking/stop/${trackingId}`, { lat: stopLat, lng: stopLng, fotoSelesai: endSelfieDataUrl, ttdPetugas, reportedLoss: telemetryFinal.reportedLoss, routePath: compactRoute([...trackPath, [stopLat, stopLng]]), bypassMode: testMode }, { timeout: 20000 });
+      const finalRoute = appendRoutePoint(routeRef.current, [stopLat, stopLng]);
+      const { route: routePath, breaks: routeBreaks } = compactRouteWithBreaks(finalRoute.route, finalRoute.breaks);
+      await api.post(`/tracking/stop/${trackingId}`, { lat: stopLat, lng: stopLng, fotoSelesai: endSelfie?.data, fotoSelesaiSumber: endSelfie?.sumber, ttdPetugas, reportedLoss: telemetryFinal.reportedLoss, routePath, routeBreaks, bypassMode: testMode }, { timeout: 20000 });
       if (timerRef.current) clearInterval(timerRef.current);
       localStorage.removeItem(STORAGE_KEY); // Clear persisted session
       router.push(`/inspeksi/${params.id}/selesai`);
@@ -337,49 +452,121 @@ export default function TrackingPage() {
     }
   };
 
-  const handleKirimLaporan = async () => {
-    if (!trackingId || !gpsPos) { showToast('Tracking belum aktif atau GPS belum tersedia.', 'warning'); return; }
-    if (!jenisTemuan) { showToast('Pilih kategori kendala terlebih dahulu.', 'warning'); return; }
+  /** Create laporan with the first photo, then upload the rest one by one. Returns false only if the laporan itself failed. */
+  const submitLaporanWithPhotos = async (body: Record<string, unknown>, photos: DraftPhoto[]): Promise<boolean> => {
+    let laporanId: number;
+    const first = photos[0];
     try {
-      setIsSubmittingLaporan(true);
-      await api.post(`/laporan`, {
-        trackingId,
-        jenisTemuan,
-        deskripsi,
-        lat: gpsPos.lat,
-        lng: gpsPos.lng,
-        fotoUrl: emergencyPhoto || '',
-      });
-      showToast('Laporan berhasil dikirim!', 'success');
-      setIsEmergencyModalOpen(false);
-      setDeskripsi('');
-      setEmergencyPhoto(null);
+      const res = await api.post('/laporan', { ...body, fotoUrl: first?.data ?? '', ...(first ? { fotoSumber: first.sumber } : {}) });
+      laporanId = res.data.data.id;
     } catch (err) {
-      console.error('Failed to send laporan', err);
       const message = axios.isAxiosError<{ message?: string }>(err) ? err.response?.data?.message : undefined;
-      showToast(message || 'Gagal mengirim laporan darurat.', 'error');
+      showToast(message || 'Gagal mengirim laporan.', 'error');
+      return false;
+    }
+    const drafts = photos.map((p, i) => (i === 0 ? { ...p, status: 'done' as const } : p));
+    if (drafts.length > 1) {
+      const total = drafts.length - 1;
+      const track = (list: DraftPhoto[]) => setUploadProgress({ i: Math.min(total, list.slice(1).filter(p => p.status === 'done').length + 1), n: total });
+      track(drafts);
+      const result = await uploadPending(drafts, (p) => api.post(`/laporan/${laporanId}/foto`, { foto: p.data, sumber: p.sumber, clientId: p.clientId }).then(() => undefined), track);
+      setUploadProgress(null);
+      if (result.closed) showToast('Inspeksi sudah ditutup, foto tidak bisa ditambahkan.', 'warning');
+      else if (result.photos.some(p => p.status !== 'done')) {
+        setUnsentPhotos(prev => [...prev, { laporanId, photos: result.photos }]);
+        showToast('Laporan terkirim, tetapi ada foto yang belum terkirim. Tekan "Coba lagi".', 'warning');
+      }
+    }
+    return true;
+  };
+
+  const retryUnsent = async (laporanId: number) => {
+    const entry = unsentPhotos.find(u => u.laporanId === laporanId);
+    if (!entry || retrying) return;
+    setRetrying(true);
+    const update = (list: DraftPhoto[]) => setUnsentPhotos(prev => prev.map(u => (u.laporanId === laporanId ? { ...u, photos: list } : u)));
+    try {
+      const result = await uploadPending(entry.photos, (p) => api.post(`/laporan/${laporanId}/foto`, { foto: p.data, sumber: p.sumber, clientId: p.clientId }).then(() => undefined), update);
+      if (result.closed) {
+        showToast('Inspeksi sudah ditutup, foto tidak bisa ditambahkan.', 'warning');
+        setUnsentPhotos(prev => prev.filter(u => u.laporanId !== laporanId));
+      } else if (result.photos.every(p => p.status === 'done')) {
+        showToast('Semua foto laporan terkirim.', 'success');
+        setUnsentPhotos(prev => prev.filter(u => u.laporanId !== laporanId));
+      } else showToast('Sebagian foto masih gagal terkirim.', 'error');
+    } finally { setRetrying(false); }
+  };
+
+  // Report location: live GPS, else (GPS is off while paused) pause point, last route point, task start point.
+  // While paused useGPS keeps its last pre-pause fix, which is stale (the PPJ may have moved), so it is skipped.
+  const reportLocation = (): { lat: number; lng: number; approx: string } | null => {
+    if (gpsPos && !isPaused) return { lat: gpsPos.lat, lng: gpsPos.lng, approx: '' };
+    const p = pausePointRef.current;
+    if (p) return { lat: p[0], lng: p[1], approx: ' (lokasi perkiraan: titik jeda, GPS belum tersedia)' };
+    const last = routeRef.current.route.at(-1);
+    if (last) return { lat: last[0], lng: last[1], approx: ' (lokasi perkiraan: titik terakhir rute, GPS belum tersedia)' };
+    if (tugas) return { lat: tugas.startPointLat, lng: tugas.startPointLong, approx: ' (lokasi perkiraan: titik awal tugas, GPS belum tersedia)' };
+    return null;
+  };
+
+  const handleKirimLaporan = async () => {
+    const where = reportLocation();
+    if (!trackingId || !where) { showToast('Tracking belum aktif.', 'warning'); return; }
+    if (!jenisTemuan) { showToast('Pilih kategori kendala terlebih dahulu.', 'warning'); return; }
+    if (isSubmittingLaporan) return;
+    setIsSubmittingLaporan(true);
+    try {
+      const ok = await submitLaporanWithPhotos({ trackingId, jenisTemuan, deskripsi: `${deskripsi}${where.approx}`, lat: where.lat, lng: where.lng }, emergencyPhotos);
+      if (ok) {
+        showToast('Laporan berhasil dikirim!', 'success');
+        setIsEmergencyModalOpen(false);
+        setDeskripsi('');
+        setEmergencyPhotos([]);
+      }
     } finally { setIsSubmittingLaporan(false); }
   };
 
-  const handleKirimKendala = async (reason: string, note: string): Promise<boolean> => {
-    if (!trackingId || !tugas) { showToast('Tracking belum aktif.', 'warning'); return false; }
-    // Without a GPS fix, report the task start point and say so, like the emergency report does.
-    const approx = !gpsPos;
-    try {
-      await api.post('/laporan', {
-        trackingId,
-        jenisTemuan: KENDALA_PPJ_KEY,
-        deskripsi: `${reason}${note ? `: ${note}` : ''}${approx ? ' (lokasi perkiraan: titik awal tugas, GPS belum tersedia)' : ''}`,
-        lat: gpsPos?.lat ?? tugas.startPointLat,
-        lng: gpsPos?.lng ?? tugas.startPointLong,
-      });
-      showToast('Kendala dikirim ke pengelola.', 'success');
-      return true;
-    } catch (err) {
-      const message = axios.isAxiosError<{ message?: string }>(err) ? err.response?.data?.message : undefined;
-      showToast(message || 'Gagal mengirim kendala.', 'error');
-      return false;
-    }
+  const handlePause = (reason: string, note: string) => {
+    setPauseSheetOpen(false);
+    const holder = pauseQueueRef.current;
+    if (!holder) { showToast('Penyimpanan jeda tidak tersedia. Muat ulang aplikasi lalu coba lagi.', 'error'); return; }
+    const pos = gpsPosRef.current, last = routeRef.current.route.at(-1);
+    const where = pos ? { lat: pos.lat, lng: pos.lng } : last ? { lat: last[0], lng: last[1] } : {};
+    pausePointRef.current = where.lat !== undefined && where.lng !== undefined ? [where.lat, where.lng] : null;
+    holder.queue.push({ type: 'pause', at: Date.now(), reason, ...(note ? { note } : {}), ...where });
+    setQueuedPauses([...holder.queue.actions]);
+    setPauseStorageError(holder.queue.storageError);
+    setShowStopModal(false);
+    stopEndCamera();
+    persistRoute();
+    void syncPauses();
+  };
+
+  const handleResume = () => {
+    const holder = pauseQueueRef.current;
+    if (!holder) { showToast('Penyimpanan jeda tidak tersedia. Muat ulang aplikasi lalu coba lagi.', 'error'); return; }
+    const now = Date.now();
+    holder.queue.push({ type: 'resume', at: now });
+    resumedAtRef.current = now;
+    setRoute({ ...routeRef.current, breakPending: true });
+    persistRoute();
+    setQueuedPauses([...holder.queue.actions]);
+    setPauseStorageError(holder.queue.storageError);
+    void syncPauses();
+  };
+
+  const handleKirimKendala = async (reason: string, note: string, photos: DraftPhoto[]): Promise<boolean> => {
+    const where = reportLocation();
+    if (!trackingId || !where) { showToast('Tracking belum aktif.', 'warning'); return false; }
+    const ok = await submitLaporanWithPhotos({
+      trackingId,
+      jenisTemuan: KENDALA_PPJ_KEY,
+      deskripsi: `${reason}${note ? `: ${note}` : ''}${where.approx}`,
+      lat: where.lat,
+      lng: where.lng,
+    }, photos);
+    if (ok) showToast('Kendala dikirim ke pengelola.', 'success');
+    return ok;
   };
 
   const handleSendNearbyWarning = async () => {
@@ -400,17 +587,20 @@ export default function TrackingPage() {
     }
   };
 
-  const handleGalleryUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const pickFromGallery = async (e: React.ChangeEvent<HTMLInputElement>, apply: (photo: PickedPhoto) => void, stopLive: () => void, clearHint: () => void) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      setSelfieDataUrl(reader.result as string);
-      stopCamera();
-    };
-    reader.readAsDataURL(file);
     e.target.value = '';
+    if (!file) return;
+    if (!isSupportedImageType(file.type || 'image/jpeg')) { showToast(UNSUPPORTED_PHOTO_MESSAGE, 'error'); return; }
+    try {
+      apply({ data: await compressImage(file), sumber: 'galeri' });
+      clearHint();
+      stopLive();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : UNSUPPORTED_PHOTO_MESSAGE, 'error');
+    }
   };
+  const handleGalleryUpload = (e: React.ChangeEvent<HTMLInputElement>) => pickFromGallery(e, setSelfie, stopCamera, () => setGalleryHint(false));
 
   const confirmVerification = () => {
     setIsVerified(true);
@@ -418,17 +608,7 @@ export default function TrackingPage() {
     stopCamera();
   };
 
-  const handleEndGalleryUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      setEndSelfieDataUrl(reader.result as string);
-      stopEndCamera();
-    };
-    reader.readAsDataURL(file);
-    e.target.value = '';
-  };
+  const handleEndGalleryUpload = (e: React.ChangeEvent<HTMLInputElement>) => pickFromGallery(e, setEndSelfie, stopEndCamera, () => setEndGalleryHint(false));
 
   const formatTime = (s: number) => {
     const h = String(Math.floor(s / 3600)).padStart(2, '0');
@@ -442,12 +622,11 @@ export default function TrackingPage() {
 
   const GEOFENCE_RADIUS = 500; // meters
 
-  // Calculate total distance traveled from trackPath
-  const totalDistanceM = useMemo(() => trackPath.reduce((sum, point, i) => {
-    if (i === 0) return 0;
-    return sum + haversineM(trackPath[i - 1][0], trackPath[i - 1][1], point[0], point[1]);
-  }, 0), [trackPath]);
-  const totalDistanceKm = (totalDistanceM / 1000).toFixed(2);
+  // Recorded distance only: the stretch skipped during a pause is not counted.
+  const recordedM = useMemo(() => routeSummary(trackPath, normalizeBreaks(routeDraft.breaks, trackPath.length) ?? []).recordedM, [trackPath, routeDraft.breaks]);
+  const totalDistanceKm = (recordedM / 1000).toFixed(2);
+  const mapBreaks = useMemo(() => normalizeBreaks(routeDraft.breaks, trackPath.length) ?? [], [trackPath.length, routeDraft.breaks]);
+  const pauseLabels = useMemo(() => buildPauseOverview(trackPath, mapBreaks, serverPauses).mapLabels, [trackPath, mapBreaks, serverPauses]);
 
   const distanceToStart = gpsPos && tugas
     ? haversineM(gpsPos.lat, gpsPos.lng, tugas.startPointLat, tugas.startPointLong)
@@ -522,6 +701,8 @@ export default function TrackingPage() {
           lng={mapLng}
           zoom={status === 'pending' ? 13 : 17}
           trackPath={status === 'active' ? trackPath : undefined}
+          routeBreaks={status === 'active' ? mapBreaks : undefined}
+          pauseLabels={status === 'active' ? pauseLabels : undefined}
           routeStart={tugas ? { lat: tugas.startPointLat, lng: tugas.startPointLong, name: tugas.startPointName } : undefined}
           routeEnd={tugas ? { lat: tugas.endPointLat, lng: tugas.endPointLong, name: tugas.endPointName } : undefined}
         />
@@ -533,7 +714,7 @@ export default function TrackingPage() {
           <span className="material-symbols-outlined">arrow_back</span>
         </Link>
         <h1 className="font-h3 text-h3 text-primary font-bold tracking-tight">
-          {status === 'pending' ? (tugas?.jalur || 'RailTrack PPJ') : 'Inspeksi Berlangsung'}
+          {status === 'pending' ? (tugas?.jalur || 'RailTrack PPJ') : isPaused ? 'Inspeksi Dijeda' : 'Inspeksi Berlangsung'}
         </h1>
         <div className="w-10" />
       </header>
@@ -770,9 +951,15 @@ export default function TrackingPage() {
               sendingAlert={sendingWarning}
               gpsReady={!!gpsPos}
             />
-            <KendalaModal open={isKendalaOpen} onClose={() => setIsKendalaOpen(false)} onSubmit={handleKirimKendala} />
+            <KendalaModal open={isKendalaOpen} onClose={() => setIsKendalaOpen(false)} onSubmit={handleKirimKendala} progress={uploadProgress} />
 
-            {/* Active Tracking Panel */}
+            <PauseSheet open={pauseSheetOpen && !isPaused} onClose={() => setPauseSheetOpen(false)} onConfirm={handlePause} />
+
+            {/* Active Tracking Panel (paused screen while paused; Selesai needs a fresh GPS position, so it is hidden) */}
+            {isPaused && activePause ? (
+              <PausedScreen since={activePause.since} reason={activePause.reason} synced={queuedPauses.length === 0}
+                storageError={pauseStorageError} onResume={handleResume} onEmergency={() => setIsEmergencyModalOpen(true)} />
+            ) : (
             <div className="fixed bottom-0 left-0 w-full px-container-padding pb-container-padding z-40 pointer-events-auto">
               <div className="bg-surface/95 backdrop-blur-xl rounded-2xl shadow-[0px_4px_24px_rgba(0,0,0,0.12)] p-md max-w-3xl mx-auto border border-outline-variant/20 flex flex-col gap-md">
                 <div className="flex justify-around items-center px-sm">
@@ -792,12 +979,19 @@ export default function TrackingPage() {
                   </div>
                 </div>
 
-                <button onClick={() => setShowStopModal(true)} className="w-full bg-error text-on-error rounded-xl h-[52px] flex items-center justify-center gap-sm font-h3 shadow-sm active:scale-[0.98] transition-transform hover:bg-error/90">
-                  <span className="material-symbols-outlined text-[24px]" style={{ fontVariationSettings: "'FILL' 1" }}>stop_circle</span>
-                  Selesai Inspeksi
-                </button>
+                <div className="flex gap-sm">
+                  <button onClick={() => setPauseSheetOpen(true)} className="flex-1 bg-slate-700 text-white rounded-xl h-[52px] flex items-center justify-center gap-xs font-h3 shadow-sm active:scale-[0.98] transition-transform hover:bg-slate-800">
+                    <span className="material-symbols-outlined text-[24px]" style={{ fontVariationSettings: "'FILL' 1" }}>pause_circle</span>
+                    Jeda
+                  </button>
+                  <button onClick={() => setShowStopModal(true)} className="flex-[2] bg-error text-on-error rounded-xl h-[52px] flex items-center justify-center gap-sm font-h3 shadow-sm active:scale-[0.98] transition-transform hover:bg-error/90">
+                    <span className="material-symbols-outlined text-[24px]" style={{ fontVariationSettings: "'FILL' 1" }}>stop_circle</span>
+                    Selesai Inspeksi
+                  </button>
+                </div>
               </div>
             </div>
+            )}
           </>
         )}
       </main>
@@ -824,10 +1018,10 @@ export default function TrackingPage() {
                 onChange={handleGalleryUpload}
               />
               {/* Camera preview, captured photo, or choose options */}
-              {selfieDataUrl ? (
+              {selfie?.data ? (
                 <div className="relative w-full aspect-[4/3] rounded-xl overflow-hidden">
-                  <img src={selfieDataUrl} alt="Selfie" className="w-full h-full object-cover" />
-                  <button onClick={() => { setSelfieDataUrl(null); }} className="absolute top-2 right-2 bg-surface/80 backdrop-blur-sm rounded-full p-1.5">
+                  <img src={selfie?.data} alt="Selfie" className="w-full h-full object-cover" />
+                  <button onClick={() => { setSelfie(null); }} className="absolute top-2 right-2 bg-surface/80 backdrop-blur-sm rounded-full p-1.5">
                     <span className="material-symbols-outlined text-error">refresh</span>
                   </button>
                 </div>
@@ -851,7 +1045,7 @@ export default function TrackingPage() {
                       <span className="material-symbols-outlined text-[32px]">photo_camera</span>
                       <span className="font-label-sm text-label-sm">Buka Kamera</span>
                     </button>
-                    <button onClick={() => fileInputRef.current?.click()} className="flex-1 h-28 rounded-xl border-2 border-dashed border-primary/40 bg-primary-container/10 flex flex-col items-center justify-center text-primary hover:bg-primary-container/20 transition-colors cursor-pointer gap-1">
+                    <button onClick={() => fileInputRef.current?.click()} className={`flex-1 h-28 rounded-xl border-2 border-dashed border-primary/40 bg-primary-container/10 flex flex-col items-center justify-center text-primary hover:bg-primary-container/20 transition-colors cursor-pointer gap-1${galleryHint ? ' ring-2 ring-amber-400' : ''}`}>
                       <span className="material-symbols-outlined text-[32px]">photo_library</span>
                       <span className="font-label-sm text-label-sm">Pilih dari Galeri</span>
                     </button>
@@ -867,16 +1061,31 @@ export default function TrackingPage() {
               </div>
             </div>
             <div className="p-md bg-surface-container-lowest border-t border-surface-variant flex gap-md">
-              <button onClick={() => { setVerifyModalOpen(false); stopCamera(); setSelfieDataUrl(null); }} className="flex-1 py-3 rounded-xl border border-outline text-on-surface font-label-sm hover:bg-surface-container-low">
+              <button onClick={() => { setVerifyModalOpen(false); stopCamera(); setSelfie(null); }} className="flex-1 py-3 rounded-xl border border-outline text-on-surface font-label-sm hover:bg-surface-container-low">
                 Batal
               </button>
               <button onClick={confirmVerification} className="flex-[2] py-3 rounded-xl bg-primary text-on-primary font-label-sm flex items-center justify-center gap-sm shadow-sm">
-                <span className="material-symbols-outlined" style={{ fontVariationSettings: "'FILL' 1" }}>check</span> {selfieDataUrl ? 'Konfirmasi' : 'Lewati Verifikasi'}
+                <span className="material-symbols-outlined" style={{ fontVariationSettings: "'FILL' 1" }}>check</span> {selfie?.data ? 'Konfirmasi' : 'Lewati Verifikasi'}
               </button>
             </div>
           </div>
         </div>
       )}
+
+      {/* Foto laporan yang belum terkirim */}
+      {unsentPhotos.filter(u => u.photos.some(p => p.status !== 'done')).map(u => {
+        const left = u.photos.filter(p => p.status !== 'done').length;
+        return (
+          <div key={u.laporanId} className="fixed bottom-24 left-0 right-0 z-[55] px-md pointer-events-none flex justify-center">
+            <div className="pointer-events-auto bg-amber-50 border border-amber-400 rounded-xl shadow-lg p-sm flex items-center gap-sm max-w-lg w-full">
+              <span className="text-[13px] text-on-surface flex-1">{left} foto laporan belum terkirim.</span>
+              <button onClick={() => retryUnsent(u.laporanId)} disabled={retrying} className="px-md py-xs rounded-lg bg-amber-500 text-white font-label-sm disabled:opacity-60">
+                {retrying ? 'Mengirim...' : 'Coba lagi'}
+              </button>
+            </div>
+          </div>
+        );
+      })}
 
       {/* Emergency Modal */}
       {isEmergencyModalOpen && (
@@ -886,7 +1095,7 @@ export default function TrackingPage() {
               <h3 className="font-h3 text-h3 text-on-error flex items-center gap-sm">
                 <span className="material-symbols-outlined" style={{ fontVariationSettings: "'FILL' 1" }}>warning</span> Lapor Kendala Darurat
               </h3>
-              <button onClick={() => { setIsEmergencyModalOpen(false); stopEmergencyCamera(); setEmergencyPhoto(null); }} className="text-on-error/80 hover:text-on-error"><span className="material-symbols-outlined">close</span></button>
+              <button onClick={() => { setIsEmergencyModalOpen(false); setEmergencyPhotos([]); }} className="text-on-error/80 hover:text-on-error"><span className="material-symbols-outlined">close</span></button>
             </div>
             <div className="p-md flex flex-col gap-md max-h-[60vh] overflow-y-auto">
               <div className="flex flex-col gap-xs">
@@ -907,43 +1116,14 @@ export default function TrackingPage() {
               </div>
 
               {/* Photo Section */}
-              <div className="flex flex-col gap-xs">
-                <label className="font-label-sm text-label-sm text-on-surface-variant uppercase">Foto Kondisi Darurat</label>
-                {emergencyCameraActive ? (
-                  <div className="relative w-full aspect-video bg-black rounded-xl overflow-hidden">
-                    <video ref={emergencyVideoRef} autoPlay playsInline muted className="w-full h-full object-cover" />
-                    <div className="absolute bottom-3 left-0 right-0 flex justify-center gap-md">
-                      <button onClick={captureEmergencyPhoto} className="w-14 h-14 bg-error rounded-full border-4 border-white shadow-lg flex items-center justify-center active:scale-90 transition-transform">
-                        <span className="material-symbols-outlined text-white text-[28px]">photo_camera</span>
-                      </button>
-                      <button onClick={stopEmergencyCamera} className="w-10 h-10 bg-surface/80 backdrop-blur rounded-full flex items-center justify-center self-center">
-                        <span className="material-symbols-outlined text-error text-[20px]">close</span>
-                      </button>
-                    </div>
-                  </div>
-                ) : emergencyPhoto ? (
-                  <div className="relative w-full aspect-video rounded-xl overflow-hidden border border-outline-variant">
-                    <img src={emergencyPhoto} alt="Foto darurat" className="w-full h-full object-cover" />
-                    <button onClick={() => { setEmergencyPhoto(null); openEmergencyCamera(); }} className="absolute top-2 right-2 bg-surface/80 backdrop-blur-sm rounded-full p-1.5 flex items-center gap-1">
-                      <span className="material-symbols-outlined text-error text-[18px]">refresh</span>
-                    </button>
-                    <div className="absolute bottom-0 left-0 right-0 bg-black/40 backdrop-blur-sm p-xs text-center">
-                      <span className="text-white font-label-sm text-[10px]">📍 {gpsPos ? `${gpsPos.lat.toFixed(5)}, ${gpsPos.lng.toFixed(5)}` : 'GPS tidak tersedia'}</span>
-                    </div>
-                  </div>
-                ) : (
-                  <button onClick={openEmergencyCamera} className="w-full h-24 rounded-xl border-2 border-dashed border-error/40 bg-error-container/10 flex flex-col items-center justify-center text-error hover:bg-error-container/20 transition-colors cursor-pointer gap-1">
-                    <span className="material-symbols-outlined text-[32px]">add_a_photo</span>
-                    <span className="font-label-sm text-label-sm">Ambil Foto Kondisi</span>
-                  </button>
-                )}
-              </div>
+              <PhotoPicker photos={emergencyPhotos} onChange={setEmergencyPhotos} facingMode="environment" tone="error" />
+              <span className="text-[11px] text-on-surface-variant">📍 {gpsPos ? `${gpsPos.lat.toFixed(5)}, ${gpsPos.lng.toFixed(5)}` : 'GPS tidak tersedia'}</span>
             </div>
             <div className="p-md bg-surface-container-lowest border-t border-surface-variant flex gap-md">
               <button onClick={() => setIsEmergencyModalOpen(false)} className="flex-1 py-3 rounded-xl border border-outline text-on-surface font-label-sm hover:bg-surface-container-low">Batal</button>
               <button onClick={handleKirimLaporan} disabled={isSubmittingLaporan} className="flex-[2] py-3 rounded-xl bg-error text-on-error font-label-sm flex items-center justify-center gap-sm shadow-sm disabled:opacity-70">
                 <span className="material-symbols-outlined" style={{ fontVariationSettings: "'FILL' 1" }}>send</span>
-                {isSubmittingLaporan ? 'Mengirim...' : 'Kirim Laporan'}
+                {isSubmittingLaporan ? (uploadProgress ? `Mengunggah foto ${uploadProgress.i} dari ${uploadProgress.n}…` : 'Mengirim...') : 'Kirim Laporan'}
               </button>
             </div>
           </div>
@@ -958,7 +1138,7 @@ export default function TrackingPage() {
               <h3 className="font-h3 text-h3 text-on-error flex items-center gap-sm">
                 <span className="material-symbols-outlined" style={{ fontVariationSettings: "'FILL' 1" }}>stop_circle</span> Selesai Inspeksi
               </h3>
-              <button onClick={() => { setShowStopModal(false); stopEndCamera(); setEndSelfieDataUrl(null);  }} className="text-on-error/80 hover:text-on-error">
+              <button onClick={() => { setShowStopModal(false); stopEndCamera(); setEndSelfie(null);  }} className="text-on-error/80 hover:text-on-error">
                 <span className="material-symbols-outlined">close</span>
               </button>
             </div>
@@ -1017,10 +1197,10 @@ export default function TrackingPage() {
                   className="hidden"
                   onChange={handleEndGalleryUpload}
                 />
-                {endSelfieDataUrl ? (
+                {endSelfie?.data ? (
                   <div className="relative w-full aspect-[4/3] rounded-xl overflow-hidden">
-                    <img src={endSelfieDataUrl} alt="Selfie akhir" className="w-full h-full object-cover" />
-                    <button onClick={() => { setEndSelfieDataUrl(null);  }} className="absolute top-2 right-2 bg-surface/80 backdrop-blur-sm rounded-full p-1.5">
+                    <img src={endSelfie?.data} alt="Selfie akhir" className="w-full h-full object-cover" />
+                    <button onClick={() => { setEndSelfie(null);  }} className="absolute top-2 right-2 bg-surface/80 backdrop-blur-sm rounded-full p-1.5">
                       <span className="material-symbols-outlined text-error">refresh</span>
                     </button>
                     <div className="absolute bottom-2 left-2 bg-primary/90 text-on-primary px-2 py-1 rounded-full flex items-center gap-1">
@@ -1046,7 +1226,7 @@ export default function TrackingPage() {
                       <span className="material-symbols-outlined text-[28px]">photo_camera</span>
                       <span className="font-label-sm text-label-sm">Buka Kamera</span>
                     </button>
-                    <button onClick={() => endFileInputRef.current?.click()} className="flex-1 h-24 rounded-xl border-2 border-dashed border-error/40 bg-error-container/10 flex flex-col items-center justify-center text-error hover:bg-error-container/20 transition-colors cursor-pointer gap-1">
+                    <button onClick={() => endFileInputRef.current?.click()} className={`flex-1 h-24 rounded-xl border-2 border-dashed border-error/40 bg-error-container/10 flex flex-col items-center justify-center text-error hover:bg-error-container/20 transition-colors cursor-pointer gap-1${endGalleryHint ? ' ring-2 ring-amber-400' : ''}`}>
                       <span className="material-symbols-outlined text-[28px]">photo_library</span>
                       <span className="font-label-sm text-label-sm">Pilih dari Galeri</span>
                     </button>
@@ -1084,18 +1264,21 @@ export default function TrackingPage() {
               )}
             </div>
             <div className="p-md bg-surface-container-lowest border-t border-surface-variant flex gap-md shrink-0">
-              <button onClick={() => { setShowStopModal(false); stopEndCamera(); setEndSelfieDataUrl(null);  }} className="flex-1 py-3 rounded-xl border border-outline text-on-surface font-label-sm hover:bg-surface-container-low">
+              <button onClick={() => { setShowStopModal(false); stopEndCamera(); setEndSelfie(null);  }} className="flex-1 py-3 rounded-xl border border-outline text-on-surface font-label-sm hover:bg-surface-container-low">
                 Batal
               </button>
               <button
-                onClick={() => {
-                  if (testMode) {
-                    handleStopTracking();
-                    return;
-                  }
-                  if (endSelfieDataUrl && ttdPetugas) handleStopTracking();
+                onClick={async () => {
+                  if (!testMode && !(endSelfie?.data && ttdPetugas)) return;
+                  const unsent = unsentPhotos.flatMap(u => u.photos).filter(p => p.status !== 'done').length;
+                  if (stopConfirmRef.current) return;
+                  stopConfirmRef.current = true;
+                  try {
+                    if (unsent > 0 && !(await showConfirm(`Masih ada ${unsent} foto laporan yang belum terkirim. Tetap selesaikan inspeksi?`))) return;
+                    await handleStopTracking();
+                  } finally { stopConfirmRef.current = false; }
                 }}
-                disabled={(!testMode && (!endSelfieDataUrl || !withinEndGeofence || !ttdPetugas)) || isStopping}
+                disabled={(!testMode && (!endSelfie?.data || !withinEndGeofence || !ttdPetugas)) || isStopping}
                 className="flex-[2] py-3 rounded-xl bg-error text-on-error font-label-sm flex items-center justify-center gap-sm shadow-sm disabled:opacity-50"
               >
                 <span className="material-symbols-outlined" style={{ fontVariationSettings: "'FILL' 1" }}>stop_circle</span>

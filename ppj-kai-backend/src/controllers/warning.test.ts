@@ -197,6 +197,7 @@ test('stopping tracking moves the assignment to need approval', async () => {
     $queryRaw: async () => [{id: 91}],
     laporan: { count: async () => 0 },
     trackingSample: { findMany: async () => [] },
+    trackingPause: { findMany: async () => [], findFirst: async () => null },
     speedEvent: {updateMany: async () => ({count: 0})},
     tracking: {findFirst: async () => ({id: 91, tugasId: 12, telemetryTest: true}), updateMany: async ({ data }: any) => {
       assert.equal(data.status, 'stopped');

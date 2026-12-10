@@ -7,9 +7,9 @@ export const managerLabel = (m: PetugasManager | null | undefined) =>
 
 export interface Tugas { id: number; jalur: string; tanggal: string; startPointLat: number; startPointLong: number; endPointLat: number; endPointLong: number; startPointName: string; endPointName: string; status: string; user: { nama: string; nipp: string; jabatan?: string | null; division?: string | null; workArea?: string | null }, tracking?: { id: number; startTime: string | null; endTime: string | null; durasi: number | null; status: string; fotoAwal?: string | null; fotoSelesai?: string | null; approvalStatus: 'not_approved' | 'approved'; safetyStatus: 'aman' | 'tidak_aman'; approvedAt?: string | null; laporan: Emergency[] }[] }
 
-export interface Emergency { id: number; latitude: number; longitude: number; jenisTemuan: string; deskripsi: string; foto: string | null; createdAt: string; tracking?: { tugas: { jalur: string; user: { nama: string; nipp: string } } } }
+export interface Emergency { id: number; latitude: number; longitude: number; jenisTemuan: string; deskripsi: string; foto: string | null; fotoSumber?: string | null; fotoLain?: { id: number; urutan: number; sumber: string | null }[]; _count?: { fotoLain: number }; createdAt: string; tracking?: { tugas: { jalur: string; user: { nama: string; nipp: string } } } }
 
-export interface LivePosition extends SpeedSummary { petugasNama: string; petugasNipp: string; manager?: PetugasManager | null; tugasId: number; jalur: string; latitude: number; longitude: number; updatedAt: string }
+export interface LivePosition extends SpeedSummary { pause?: { since: string; reason: string } | null; petugasNama: string; petugasNipp: string; manager?: PetugasManager | null; tugasId: number; jalur: string; latitude: number; longitude: number; updatedAt: string }
 
 export interface RegisteredMapLocation { id: number; name: string; address: string | null; latitude: number; longitude: number }
 

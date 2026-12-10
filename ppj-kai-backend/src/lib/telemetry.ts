@@ -1,7 +1,9 @@
 import type { Prisma, Tracking } from '@prisma/client';
 import { advanceSpeed, initialSpeedState, TELEMETRY, validSampleShape } from '../../../shared/telemetry';
 import type { SpeedEvent, SpeedState, TelemetrySample } from '../../../shared/telemetry';
-import { compactRoute, type RoutePoint } from '../../../shared/route';
+import { type RoutePoint } from '../../../shared/route';
+import { compactRouteWithBreaks, subtractPauses } from '../../../shared/pause';
+import { loadPauses } from './pause';
 
 export class TelemetryError extends Error {
   constructor(public status: number, message: string, public code?: string) { super(message); }
@@ -12,16 +14,26 @@ export async function forceStoppedError(db: Pick<Prisma.TransactionClient, 'trac
   const stopped = await db.tracking.findFirst({ where: { id, forcedStopAt: { not: null }, tugas: { assignedTo: userId } }, select: { id: true } });
   return stopped ? new TelemetryError(409, 'Inspeksi ini sudah dihentikan oleh pengelola dan menunggu approval.', FORCE_STOPPED_CODE) : null;
 }
-type SampleDb = Pick<Prisma.TransactionClient, 'trackingSample'>;
+type SampleDb = Pick<Prisma.TransactionClient, 'trackingSample' | 'trackingPause'>;
 
-/** Route from server-received samples, for when the device copy is missing (dead phone, reload). */
-export async function serverRoute(db: SampleDb, trackingId: number): Promise<RoutePoint[]> {
+/**
+ * Route from server-received samples, for when the device copy is missing (dead phone, reload).
+ * Each closed pause starts a new segment at the first sample taken after it began, if an earlier sample exists.
+ */
+export async function serverRoute(db: SampleDb, trackingId: number): Promise<{ route: RoutePoint[]; breaks: number[] }> {
   const samples = await db.trackingSample.findMany({
     where: { trackingId, accuracy: { lte: TELEMETRY.MAX_ACCURACY_M }, quality: { notIn: ['before_start', 'jump'] } },
     orderBy: { capturedAt: 'asc' },
-    select: { latitude: true, longitude: true },
+    select: { latitude: true, longitude: true, capturedAt: true },
   });
-  return compactRoute(samples.map((sample): RoutePoint => [sample.latitude, sample.longitude]));
+  const breaks: number[] = [];
+  for (const pause of await loadPauses(db, trackingId)) {
+    if (pause.resumedAt === null) continue;
+    const index = samples.findIndex(sample => sample.capturedAt.getTime() > pause.pausedAt);
+    if (index > 0) breaks.push(index);
+  }
+  breaks.sort((a, b) => a - b);
+  return compactRouteWithBreaks(samples.map((sample): RoutePoint => [sample.latitude, sample.longitude]), breaks);
 }
 
 export type GpsGap = { from: Date; to: Date };
@@ -42,7 +54,9 @@ export async function loadGpsGaps(db: SampleDb, tracking: { id: number; startTim
     orderBy: { capturedAt: 'asc' },
     select: { capturedAt: true },
   });
-  return gpsGaps(samples.map(s => s.capturedAt), tracking.startTime, tracking.endTime);
+  // Silence during a pause is intended (GPS off), so it is not a GPS gap.
+  return subtractPauses(gpsGaps(samples.map(s => s.capturedAt), tracking.startTime, tracking.endTime),
+    await loadPauses(db, tracking.id), TELEMETRY.GPS_GAP_MS);
 }
 
 export function parseBatch(input: unknown, now: number): TelemetrySample[] {

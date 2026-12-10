@@ -7,7 +7,7 @@ import { speedSummary, type SpeedState } from '../../../shared/telemetry';
 import { Request, Response } from 'express';
 import prisma from '../config/database';
 import { renderStaticMap, type LatLng, type MapMarker } from '../lib/staticMap';
-import { buildInspectionReport, distanceAlongRouteKm, findingLevel, findingTone, REPORT_COLORS, reportRoute, type ReportFinding } from '../lib/inspectionReport';
+import { buildInspectionReport, distanceAlongRouteKm, findingLevel, findingTone, REPORT_COLORS, reportRouteWithBreaks, type ReportFinding } from '../lib/inspectionReport';
 import { resolveTugasStatus } from '../utils/tugasStatus';
 import { loadGpsGaps } from '../lib/telemetry';
 
@@ -42,6 +42,7 @@ async function reportMap(
   route: LatLng[],
   tracking: { status: string; routePath: string | null; startLat: number | null; startLong: number | null; endLat: number | null; endLong: number | null } | null,
   findings: ReportFinding[],
+  breaks: number[] = [],
 ): Promise<{ image: string | null; note: string | null }> {
   if (!tracking) return { image: null, note: 'Peta tersedia setelah petugas memulai inspeksi.' };
   const markers: MapMarker[] = [];
@@ -64,7 +65,7 @@ async function reportMap(
   }
   if (!markers.length) return { image: null, note: notes.join(' ') || null };
 
-  const rendered = await renderStaticMap(route, markers);
+  const rendered = await renderStaticMap(route, markers, { breaks });
   if (!rendered) {
     notes.push('Peta tidak dapat dibuat di server (modul canvas tidak tersedia atau gagal).');
     return { image: null, note: notes.join(' ') };
@@ -119,7 +120,9 @@ export const getTugasById = async (req: Request, res: Response) => {
           include: {
             laporan: {
               orderBy: { createdAt: 'desc' },
+              include: { fotoLain: { orderBy: { urutan: 'asc' }, select: { id: true, urutan: true, sumber: true } } },
             },
+            pauses: { orderBy: { pausedAt: 'asc' }, select: { pausedAt: true, resumedAt: true, reason: true, note: true } },
           },
         },
       },
@@ -208,7 +211,7 @@ export const downloadTugasReport = async (req: Request, res: Response) => {
           orderBy: { createdAt: 'desc' },
           take: 1,
           include: {
-            laporan: { orderBy: { createdAt: 'asc' } },
+            laporan: { orderBy: { createdAt: 'asc' }, include: { fotoLain: { orderBy: { urutan: 'asc' }, select: { foto: true, sumber: true } } } },
             approver: { select: { nama: true, nipp: true } },
             forcedStopper: { select: { nama: true, nipp: true } },
             rejecter: { select: { nama: true, nipp: true } },
@@ -235,7 +238,10 @@ export const downloadTugasReport = async (req: Request, res: Response) => {
       });
     }
 
-    const route = latestTracking ? reportRoute(latestTracking) : [];
+    const { route, breaks: routeBreaks } = latestTracking ? reportRouteWithBreaks(latestTracking) : { route: [], breaks: [] as number[] };
+    const pauses = latestTracking
+      ? await prisma.trackingPause.findMany({ where: { trackingId: latestTracking.id }, orderBy: { pausedAt: 'asc' }, select: { pausedAt: true, resumedAt: true, reason: true } })
+      : [];
     const category = await categoryLookup();
     const findings: ReportFinding[] = (latestTracking?.laporan ?? []).map((lap, i) => {
       const info = category(lap.jenisTemuan);
@@ -248,12 +254,12 @@ export const downloadTugasReport = async (req: Request, res: Response) => {
         lat: lap.latitude,
         lng: lap.longitude,
         deskripsi: lap.deskripsi,
-        foto: lap.foto,
+        fotos: [...(lap.foto ? [{ data: lap.foto, sumber: lap.fotoSumber }] : []), ...lap.fotoLain.map(f => ({ data: f.foto, sumber: f.sumber }))],
         kmFromStart: distanceAlongRouteKm(route, lap.latitude, lap.longitude),
       };
     });
 
-    const map = await reportMap(route, latestTracking, findings);
+    const map = await reportMap(route, latestTracking, findings, routeBreaks);
     const telemetry = latestTracking
       ? speedSummary(latestTracking.telemetryState as SpeedState | null, Date.now(), latestTracking.telemetryTest, latestTracking.telemetryLoss)
       : null;
@@ -277,6 +283,8 @@ export const downloadTugasReport = async (req: Request, res: Response) => {
         end: point(latestTracking.endLat, latestTracking.endLong),
         fotoAwal: latestTracking.fotoAwal,
         fotoSelesai: latestTracking.fotoSelesai,
+        fotoAwalSumber: latestTracking.fotoAwalSumber,
+        fotoSelesaiSumber: latestTracking.fotoSelesaiSumber,
         approved: latestTracking.approvalStatus === 'approved',
         approvedAt: latestTracking.approvedAt,
         approver: latestTracking.approver,
@@ -295,8 +303,10 @@ export const downloadTugasReport = async (req: Request, res: Response) => {
         sampleCount: latestTracking._count.telemetrySamples,
         averageKmh: telemetry?.averageKmh ?? null,
         gpsGaps: await loadGpsGaps(prisma, latestTracking),
+        pauses,
       },
       route,
+      routeBreaks,
       map,
       findings,
       speedEvents: latestTracking?.speedEvents ?? [],

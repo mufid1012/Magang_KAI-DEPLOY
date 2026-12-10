@@ -1,12 +1,14 @@
 'use client';
 import { formatDuration } from '../../../../../../shared/display';
-import { haversineMeters as haversineM } from '../../../../../../shared/geo';
+import { buildPauseOverview, parseRouteBreaks, type PauseRecord } from '../../../../../../shared/pauseDisplay';
 
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useEffect,useState } from 'react';
 import api from '../../../../lib/api';
+import LaporanPhotos from '../../../../components/common/LaporanPhotos';
+import PauseSummary from '../../../../components/common/PauseSummary';
 import { showToast } from '../../../../lib/toast';
 import { getApiErrorMessage } from '../../../../lib/utils';
 
@@ -17,6 +19,8 @@ interface Laporan {
   jenisTemuan: string;
   deskripsi: string;
   foto: string | null;
+  fotoSumber?: string | null;
+  fotoLain?: { id: number; urutan: number; sumber: string | null }[];
   latitude: number;
   longitude: number;
   createdAt: string;
@@ -36,6 +40,8 @@ interface Tracking {
   safetyStatus: 'aman' | 'tidak_aman';
   approvedAt: string | null;
   routePath: string | null;
+  routeBreaks?: unknown;
+  pauses?: PauseRecord[];
   laporan: Laporan[];
 }
 
@@ -183,12 +189,10 @@ export default function InspeksiSelesaiPage() {
     } catch { /* invalid JSON, ignore */ }
   }
 
-  // Calculate total distance from track path
-  const totalDistanceM = trackPath.reduce((sum, point, i) => {
-    if (i === 0) return 0;
-    return sum + haversineM(trackPath[i - 1][0], trackPath[i - 1][1], point[0], point[1]);
-  }, 0);
-  const totalDistanceKm = (totalDistanceM / 1000).toFixed(2);
+  // Recorded distance only: the stretch skipped during a pause is not counted.
+  const routeBreaks = parseRouteBreaks(latestTracking?.routeBreaks, trackPath.length);
+  const pauseOverview = buildPauseOverview(trackPath, routeBreaks, latestTracking?.pauses ?? []);
+  const totalDistanceKm = (pauseOverview.recordedM / 1000).toFixed(2);
 
   // Map center: use trackPath midpoint or start point
   const mapCenter = trackPath.length > 0
@@ -240,6 +244,8 @@ export default function InspeksiSelesaiPage() {
                 lng={mapCenter.lng}
                 zoom={14}
                 trackPath={trackPath}
+                routeBreaks={routeBreaks}
+                pauseLabels={pauseOverview.mapLabels}
                 routeStart={{ lat: tugas.startPointLat, lng: tugas.startPointLong, name: tugas.startPointName }}
                 routeEnd={{ lat: tugas.endPointLat, lng: tugas.endPointLong, name: tugas.endPointName }}
               />
@@ -255,6 +261,8 @@ export default function InspeksiSelesaiPage() {
             </div>
           </section>
         )}
+
+        {pauseOverview.count > 0 && <div className="mb-lg"><PauseSummary overview={pauseOverview} /></div>}
 
         {/* Stats Grid */}
         <div className="grid grid-cols-2 gap-md mb-lg">
@@ -293,18 +301,10 @@ export default function InspeksiSelesaiPage() {
               Laporan Kendala ({laporanList.length})
             </h3>
             <div className="flex flex-col gap-md">
-              {laporanList.map((lap, idx) => (
+              {laporanList.map((lap) => (
                 <div key={lap.id} className="bg-surface-container-lowest border border-outline-variant rounded-xl overflow-hidden shadow-sm">
                   {/* Photo if exists */}
-                  {lap.foto && (
-                    <div className="w-full aspect-video relative">
-                      <img
-                        src={lap.foto}
-                        alt={`Foto kendala ${idx + 1}`}
-                        className="w-full h-full object-cover"
-                      />
-                    </div>
-                  )}
+                  <LaporanPhotos laporanId={lap.id} first={{ data: lap.foto, sumber: lap.fotoSumber ?? null }} extra={lap.fotoLain ?? []} source="ppj" />
                   <div className="p-md flex flex-col gap-sm">
                     <div className="flex items-center justify-between">
                       <span className={`px-sm py-xs rounded-full font-label-sm text-[11px] uppercase font-semibold ${jenisTemuanColor[lap.jenisTemuan] ?? 'bg-surface-container text-on-surface-variant'}`}>

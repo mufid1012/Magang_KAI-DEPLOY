@@ -1,12 +1,14 @@
 'use client';
 import { formatDuration } from '../../../../shared/display';
 import { haversineKm } from '../../../../shared/geo';
+import { buildPauseOverview, parseRouteBreaks, type PauseRecord } from '../../../../shared/pauseDisplay';
 
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect,useState } from 'react';
 import api from '../../lib/api';
+import PauseSummary from '../../components/common/PauseSummary';
 import { showToast } from '../../lib/toast';
 import { resolveTugasStatus } from '../../lib/tugasStatus';
 import { getApiErrorMessage } from '../../lib/utils';
@@ -56,6 +58,8 @@ interface TugasDetail {
     durasi: number | null;
     status: string;
     routePath: string | null;
+    routeBreaks?: unknown;
+    pauses?: PauseRecord[];
     approvalStatus: 'not_approved' | 'approved';
     safetyStatus: 'aman' | 'tidak_aman';
     approvedAt: string | null;
@@ -538,10 +542,10 @@ export default function InspeksiIndexPage() {
             if (Array.isArray(parsed) && parsed.length > 0) trackPath = parsed;
           } catch { /* ignore */ }
         }
-        const totalKm = trackPath.reduce((sum, point, i) => {
-          if (i === 0) return 0;
-          return sum + haversineKm(trackPath[i - 1][0], trackPath[i - 1][1], point[0], point[1]);
-        }, 0).toFixed(2);
+        // Recorded distance only: the stretch skipped during a pause is not counted.
+        const routeBreaks = parseRouteBreaks(trk?.routeBreaks, trackPath.length);
+        const pauseOverview = buildPauseOverview(trackPath, routeBreaks, trk?.pauses ?? []);
+        const totalKm = (pauseOverview.recordedM / 1000).toFixed(2);
         const mapCenter = trackPath.length > 0
           ? { lat: trackPath[Math.floor(trackPath.length / 2)][0], lng: trackPath[Math.floor(trackPath.length / 2)][1] }
           : { lat: selectedDetail.startPointLat, lng: selectedDetail.startPointLong };
@@ -572,6 +576,8 @@ export default function InspeksiIndexPage() {
                     lng={mapCenter.lng}
                     zoom={14}
                     trackPath={trackPath}
+                    routeBreaks={routeBreaks}
+                    pauseLabels={pauseOverview.mapLabels}
                     routeStart={{ lat: selectedDetail.startPointLat, lng: selectedDetail.startPointLong, name: selectedDetail.startPointName }}
                     routeEnd={{ lat: selectedDetail.endPointLat, lng: selectedDetail.endPointLong, name: selectedDetail.endPointName }}
                   />
@@ -602,6 +608,7 @@ export default function InspeksiIndexPage() {
                     <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Laporan</p>
                   </div>
                 </div>
+                <PauseSummary overview={pauseOverview} />
 
                 {/* Time details */}
                 <div className="bg-slate-50 rounded-2xl p-4 border border-slate-100">

@@ -1,7 +1,11 @@
 'use client';
 import { useState } from 'react';
 import TelemetryDetail from './TelemetryDetail';
+import LaporanPhotos from '../common/LaporanPhotos';
 import SignaturePad from '../common/SignaturePad';
+import PauseSummary from '../common/PauseSummary';
+import { buildPauseOverview, type PauseRecord } from '../../../../shared/pauseDisplay';
+import { parseRoute } from '../../../../shared/route';
 import { formatDistanceKm as haversineKm } from '../../../../shared/geo';
 
 
@@ -10,6 +14,8 @@ interface Laporan {
   jenisTemuan: string;
   deskripsi: string;
   foto: string | null;
+  fotoSumber?: string | null;
+  fotoLain?: { id: number; urutan: number; sumber: string | null }[];
   latitude: number;
   longitude: number;
   createdAt: string;
@@ -23,9 +29,14 @@ interface Tracking {
   durasi: number | null;
   fotoAwal?: string | null;
   fotoSelesai?: string | null;
+  fotoAwalSumber?: string | null;
+  fotoSelesaiSumber?: string | null;
   approvalStatus: 'not_approved' | 'approved';
   safetyStatus: 'aman' | 'tidak_aman';
   approvedAt?: string | null;
+  routePath?: string | null;
+  routeBreaks?: unknown;
+  pauses?: PauseRecord[];
   laporan: Laporan[];
 }
 
@@ -85,6 +96,7 @@ export default function TaskDetailModal({ tugas, jenisLabel, jenisColor, isDownl
   const latestTracking = tugas.tracking?.[0] ?? null;
   const [ttdApprover, setTtdApprover] = useState<string | null>(null);
   const laporan = latestTracking?.laporan ?? [];
+  const pauseOverview = buildPauseOverview((latestTracking?.routePath ? parseRoute(latestTracking.routePath) : null) ?? [], latestTracking?.routeBreaks, latestTracking?.pauses ?? []);
   const completed = tugas.status === 'completed';
   const needsApproval = tugas.status === 'need_approval';
 
@@ -147,6 +159,8 @@ export default function TaskDetailModal({ tugas, jenisLabel, jenisColor, isDownl
             ))}
           </div>
 
+          <PauseSummary overview={pauseOverview} />
+
           {latestTracking ? (
             <section className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
               <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-3">Waktu Inspeksi</p>
@@ -177,12 +191,15 @@ export default function TaskDetailModal({ tugas, jenisLabel, jenisColor, isDownl
               <h4 className="font-bold text-slate-800 text-sm mb-3">Foto Verifikasi Petugas</h4>
               <div className="grid grid-cols-2 gap-3">
                 {[
-                  { label: 'Foto Awal', photo: latestTracking.fotoAwal },
-                  { label: 'Foto Selesai', photo: latestTracking.fotoSelesai },
+                  { label: 'Foto Awal', photo: latestTracking.fotoAwal, sumber: latestTracking.fotoAwalSumber },
+                  { label: 'Foto Selesai', photo: latestTracking.fotoSelesai, sumber: latestTracking.fotoSelesaiSumber },
                 ].map(item => item.photo && (
                   <div key={item.label} className="rounded-xl overflow-hidden border border-slate-200 bg-slate-50">
                     <img src={item.photo} alt={item.label} className="w-full aspect-video object-cover" />
-                    <p className="text-xs font-bold text-slate-600 p-2 text-center">{item.label}</p>
+                    <p className="text-xs font-bold text-slate-600 p-2 text-center">
+                      {item.label}
+                      {item.sumber === 'galeri' && <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">Dari galeri</span>}
+                    </p>
                   </div>
                 ))}
               </div>
@@ -193,9 +210,9 @@ export default function TaskDetailModal({ tugas, jenisLabel, jenisColor, isDownl
             <section>
               <h4 className="font-bold text-slate-800 text-sm mb-3 flex items-center gap-2"><span className="material-symbols-outlined text-rose-500 text-[20px]">warning</span>Laporan Kendala ({laporan.length})</h4>
               <div className="space-y-3">
-                {laporan.map((item, index) => (
+                {laporan.map((item) => (
                   <div key={item.id} className="border border-slate-200 rounded-xl overflow-hidden bg-white shadow-sm">
-                    {item.foto && <img src={item.foto} alt={`Foto kendala ${index + 1}`} className="w-full max-h-64 object-cover" />}
+                    <LaporanPhotos laporanId={item.id} first={{ data: item.foto, sumber: item.fotoSumber ?? null }} extra={item.fotoLain ?? []} source="admin" />
                     <div className="p-3">
                       <div className="flex items-center justify-between gap-3">
                         <span className={`px-2 py-1 rounded text-[10px] uppercase font-bold ${jenisColor[item.jenisTemuan] ?? 'bg-slate-100 text-slate-700'}`}>{jenisLabel[item.jenisTemuan] ?? item.jenisTemuan}</span>

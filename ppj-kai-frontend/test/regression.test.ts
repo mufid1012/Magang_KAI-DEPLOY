@@ -22,6 +22,7 @@ test('long GPS sessions retain endpoints, numeric storage and valid bounds',()=>
  const compact=compactRoute(source);assert.equal(compact.length,20000);assert.deepEqual(compact[0],source[0]);assert.deepEqual(compact.at(-1),source.at(-1));
  assert.deepEqual(parseRoute('[["-7","110"],[-7.1,110.1]]'),[[-7,110],[-7.1,110.1]]);
  for(const value of ['bad',[[NaN,110]],[[91,110]],[[null,110]],[[0,181]],[[0,0,1]]]) assert.equal(parseRoute(value),null);
+ assert.equal(parseRoute(source,Infinity)!.length,28800);assert.equal(parseRoute(source,3)!.length,3);
 });
 test('camera streams are stopped on close and when a late permission promise resolves',async()=>{
  const session=new CameraSession();let stopped=0;let resolve!:(stream:MediaStream)=>void;
@@ -57,4 +58,14 @@ test('tracking gap after screen off is reported only when it lasted at least 30 
   assert.equal(gapOnReturn(null, 1000), null);
   assert.equal(gapOnReturn(0, 29_999), null);
   assert.equal(gapOnReturn(0, 120_000), 120_000);
+});
+
+test('date range filter is inclusive and treats empty bounds as open', async () => {
+  const { inDateRange, localDateKey } = await import('../src/lib/dateRange');
+  assert.equal(localDateKey(new Date(2026, 11, 2, 23, 59)), '2026-12-02');
+  assert.equal(localDateKey('not a date'), '');
+  assert.equal(inDateRange('2026-12-02', '', ''), true);
+  assert.equal(inDateRange('2026-12-02', '2026-12-02', '2026-12-02'), true);
+  assert.equal(inDateRange('2026-12-01', '2026-12-02', ''), false);
+  assert.equal(inDateRange('2026-12-03', '', '2026-12-02'), false);
 });

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildInspectionReport, findingTone, pngSize, printableText, REPORT_COLORS, distanceAlongRouteKm, reportRoute, routeLengthKm, scheduleGap, summarySentence, type ReportInput } from './inspectionReport';
+import { buildInspectionReport, findingTone, pngSize, printableText, REPORT_COLORS, distanceAlongRouteKm, reportRoute, reportRouteWithBreaks, routeLengthKm, scheduleGap, summarySentence, type ReportInput } from './inspectionReport';
 import { planMapView, worldPixel, type LatLng } from './staticMap';
 
 const route: LatLng[] = [[-6.9147, 107.6098], [-6.918, 107.62], [-6.921, 107.635], [-6.925, 107.65]];
@@ -17,14 +17,15 @@ function input(overrides: Partial<ReportInput> = {}): ReportInput {
     petugas: { nama: 'Petugas Uji', nipp: '000001', jabatan: null, unit: null },
     tracking: {
       status: 'stopped', startTime: new Date('2026-11-14T01:10:00Z'), endTime: new Date('2026-11-14T02:20:00Z'), durasi: 4200,
-      start: { lat: -6.9147, lng: 107.6098 }, end: { lat: -6.925, lng: 107.65 }, fotoAwal: null, fotoSelesai: null,
-      approved: false, approvedAt: null, approver: null, unsafe: true, testMode: false, reportedLoss: 0, sampleCount: 10, averageKmh: 3.2,
+      start: { lat: -6.9147, lng: 107.6098 }, end: { lat: -6.925, lng: 107.65 }, fotoAwal: null, fotoSelesai: null, fotoAwalSumber: null, fotoSelesaiSumber: null,
+      approved: false, approvedAt: null, approver: null, unsafe: true, testMode: false, reportedLoss: 0, sampleCount: 10, averageKmh: 3.2, pauses: [],
     },
     route,
+    routeBreaks: [],
     map: { image: null, note: null },
     findings: [
-      { no: 1, label: 'Bantalan retak', emergency: false, createdAt: new Date('2026-11-14T01:30:00Z'), lat: -6.918, lng: 107.62, deskripsi: 'Retak rambut', foto: null, kmFromStart: 1.15 },
-      { no: 2, label: 'Rel patah', emergency: true, createdAt: new Date('2026-11-14T01:50:00Z'), lat: -6.921, lng: 107.635, deskripsi: '', foto: 'data:image/webp;base64,AAAA', kmFromStart: 2.8 },
+      { no: 1, label: 'Bantalan retak', emergency: false, createdAt: new Date('2026-11-14T01:30:00Z'), lat: -6.918, lng: 107.62, deskripsi: 'Retak rambut', fotos: [], kmFromStart: 1.15 },
+      { no: 2, label: 'Rel patah', emergency: true, createdAt: new Date('2026-11-14T01:50:00Z'), lat: -6.921, lng: 107.635, deskripsi: '', fotos: [{ data: 'data:image/webp;base64,AAAA', sumber: null }], kmFromStart: 2.8 },
     ],
     speedEvents: [],
     logo: null,
@@ -123,7 +124,7 @@ test('tingkat temuan: darurat merah, hati-hati kuning, normal hijau', () => {
   const findings = [
     { ...base.findings[0]!, no: 1, emergency: false, level: 'normal' as const, label: 'Baut kendor' },
     { ...base.findings[0]!, no: 2, emergency: false, level: 'waspada' as const, label: 'Bantalan retak' },
-    { ...base.findings[1]!, no: 3, emergency: true, level: 'darurat' as const, foto: null },
+    { ...base.findings[1]!, no: 3, emergency: true, level: 'darurat' as const, fotos: [] },
   ];
   const json = JSON.stringify(buildInspectionReport(input({ findings })));
   for (const tint of [REPORT_COLORS.okSoft, REPORT_COLORS.warnSoft, REPORT_COLORS.dangerSoft]) assert.ok(json.includes(tint));
@@ -152,4 +153,48 @@ test('kotak tanda tangan petugas dan penyetuju sama tinggi walau hanya satu yang
   const boxes = [...JSON.stringify(doc).matchAll(/"heights":\[(\d+)\]/g)].map(m => m[1]);
   assert.equal(boxes.length, 2);
   assert.equal(boxes[0], boxes[1]);
+});
+
+test('temuan dengan banyak foto mencetak semua foto dan label galeri', () => {
+  const jpg = 'data:image/jpeg;base64,AAAA';
+  const base = input();
+  const fotos = [{ data: jpg, sumber: 'kamera' }, { data: jpg, sumber: 'galeri' }, { data: jpg, sumber: null }, { data: jpg, sumber: 'kamera' }];
+  const doc = buildInspectionReport(input({ findings: [{ ...base.findings[1]!, fotos }] }));
+  const json = JSON.stringify(doc);
+  assert.equal((json.match(/"image":"data:image\/jpeg/g) ?? []).length, 4);
+  assert.equal((json.match(/Dari galeri/g) ?? []).length, 1);
+  assert.ok(json.includes('"columns"'), 'foto dalam grid kolom');
+});
+
+test('reportRouteWithBreaks menggeser break +1 saat titik mulai ditambahkan', () => {
+  const trail = route.slice(1);
+  const withStart = reportRouteWithBreaks({ routePath: JSON.stringify(trail), routeBreaks: [1], startLat: -6.9147, startLong: 107.6098 });
+  assert.deepEqual(withStart.route, route);
+  assert.deepEqual(withStart.breaks, [2]);
+  const noStart = reportRouteWithBreaks({ routePath: JSON.stringify(route), routeBreaks: [1, 99], startLat: -6.9147, startLong: 107.6098 });
+  assert.deepEqual(noStart.breaks, [1]);
+  assert.deepEqual(reportRouteWithBreaks({ routePath: JSON.stringify(trail), routeBreaks: null, startLat: null, startLong: null }).breaks, []);
+  assert.deepEqual(reportRouteWithBreaks({ routePath: JSON.stringify([[-6.9, 107.6]]), routeBreaks: [1], startLat: null, startLong: null }), { route: [], breaks: [] });
+});
+
+test('S1: jarak tempuh memakai jarak terekam dan jeda dicantumkan dengan alasannya', () => {
+  const jump: LatLng[] = [[-7.8000, 110.4000], [-7.8010, 110.4000], [-7.8020, 110.4000], [-7.8290, 110.4000], [-7.8300, 110.4000]];
+  const pauses = [{ pausedAt: new Date('2026-11-14T01:30:00Z'), resumedAt: new Date('2026-11-14T02:15:00Z'), reason: 'Hujan deras' }];
+  const doc = buildInspectionReport(input({ route: jump, routeBreaks: [3], tracking: { ...input().tracking!, pauses } }));
+  const json = JSON.stringify(doc);
+  const recorded = routeLengthKm(jump.slice(0, 3)) + routeLengthKm(jump.slice(3));
+  const fmt = (km: number) => km.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  assert.ok(json.includes(`${fmt(recorded)} km`), 'Jarak tempuh = terekam');
+  assert.ok(!json.includes(`${fmt(routeLengthKm(jump))} km`), 'bukan panjang total');
+  assert.ok(json.includes('Tidak terekam saat jeda'));
+  assert.ok(json.includes('Jeda inspeksi'));
+  assert.ok(json.includes('Hujan deras'));
+  assert.ok(json.includes('1 jeda'));
+});
+
+test('S11: tanpa jeda tidak ada bagian jeda dan jarak sama seperti sebelumnya', () => {
+  const json = JSON.stringify(buildInspectionReport(input()));
+  assert.ok(!json.includes('Jeda inspeksi'));
+  assert.ok(!json.includes('Tidak terekam saat jeda'));
+  assert.ok(json.includes(`${routeLengthKm(route).toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} km`));
 });

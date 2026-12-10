@@ -123,6 +123,8 @@ model Tracking {
   status             String             @default("started") @db.VarChar(20)
   fotoAwal           String?            @map("foto_awal") @db.LongText
   fotoSelesai        String?            @map("foto_selesai") @db.LongText
+  fotoAwalSumber     String?            @map("foto_awal_sumber") @db.VarChar(10)
+  fotoSelesaiSumber  String?            @map("foto_selesai_sumber") @db.VarChar(10)
   /// Tanda tangan online (PNG data URL): PPJ saat selesai, penyetuju saat approval.
   ttdPetugas         String?            @map("ttd_petugas") @db.LongText
   ttdApprover        String?            @map("ttd_approver") @db.LongText
@@ -150,6 +152,9 @@ model Tracking {
   sentWarnings       WarningAlert[]     @relation("WarningSender")
   telemetrySamples   TrackingSample[]
   speedEvents        SpeedEvent[]
+  pauses             TrackingPause[]
+  // Indeks routePath yang memulai segmen baru setelah jeda; null = tanpa jeda.
+  routeBreaks        Json?              @map("route_breaks")
   telemetryState     Json?              @map("telemetry_state")
   telemetryTest      Boolean            @default(false) @map("telemetry_test")
   telemetryLoss      Int                @default(0) @map("telemetry_loss")
@@ -159,6 +164,23 @@ model Tracking {
   updatedAt          DateTime           @updatedAt @map("updated_at")
 
   @@map("tracking")
+}
+
+model TrackingPause {
+  id         Int       @id @default(autoincrement())
+  trackingId Int       @map("tracking_id")
+  pausedAt   DateTime  @map("paused_at")
+  resumedAt  DateTime? @map("resumed_at")
+  reason     String    @db.VarChar(100)
+  note       String?   @db.VarChar(500)
+  pauseLat   Float?    @map("pause_lat")
+  pauseLng   Float?    @map("pause_lng")
+  resumeLat  Float?    @map("resume_lat")
+  resumeLng  Float?    @map("resume_lng")
+  tracking   Tracking  @relation(fields: [trackingId], references: [id], onDelete: Cascade)
+  createdAt  DateTime  @default(now()) @map("created_at")
+  @@index([trackingId, resumedAt])
+  @@map("tracking_pause")
 }
 
 model TrackingSample {
@@ -253,6 +275,8 @@ model Laporan {
   jenisTemuan    String    @map("jenis_temuan") @db.VarChar(50)
   deskripsi      String    @db.Text
   foto           String?   @db.LongText
+  fotoSumber     String?   @map("foto_sumber") @db.VarChar(10)
+  fotoLain       LaporanFoto[]
   latitude       Float
   longitude      Float
   tracking       Tracking  @relation(fields: [trackingId], references: [id])
@@ -266,6 +290,20 @@ model Laporan {
 
   @@index([handlingStatus])
   @@map("laporan")
+}
+
+model LaporanFoto {
+  id        Int      @id @default(autoincrement())
+  laporanId Int      @map("laporan_id")
+  urutan    Int // 2, 3, ...; foto ke-1 ada di laporan.foto
+  foto      String   @db.LongText
+  sumber    String?  @db.VarChar(10)
+  clientId  String   @map("client_id") @db.VarChar(40)
+  laporan   Laporan  @relation(fields: [laporanId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@unique([laporanId, clientId])
+  @@map("laporan_foto")
 }
 
 model Wilayah {

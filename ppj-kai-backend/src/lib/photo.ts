@@ -12,3 +12,9 @@ export function checkPhoto(value: unknown): PhotoCheck {
 }
 
 export const PHOTO_FORMAT_MESSAGE = 'Format foto tidak valid. Gunakan foto dari kamera atau galeri.';
+
+export type PhotoSource = 'kamera' | 'galeri';
+/** Where a photo came from; anything but the two known values is treated as unknown. */
+export function parsePhotoSource(value: unknown): PhotoSource | null {
+  return value === 'kamera' || value === 'galeri' ? value : null;
+}

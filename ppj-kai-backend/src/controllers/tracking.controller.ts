@@ -2,10 +2,12 @@ import { forceStoppedError, ingestBatch, lockTracking, parseBatch, serverRoute, 
 import { speedSummary, type SpeedState } from '../../../shared/telemetry';
 import { taskScope } from '../lib/accessScope';
 import { parseRoute } from '../../../shared/route';
+import { compactRouteWithBreaks, normalizeBreaks, pausedMs } from '../../../shared/pause';
+import { closeOpenPause, loadPauses } from '../lib/pause';
 import { haversineMeters as distanceMeters } from '../../../shared/geo';
 import { Request, Response } from 'express';
 import prisma from '../config/database';
-import { checkPhoto, PHOTO_FORMAT_MESSAGE } from '../lib/photo';
+import { checkPhoto, parsePhotoSource, PHOTO_FORMAT_MESSAGE } from '../lib/photo';
 import { parseSignature } from '../lib/signature';
 import { startWindow } from '../utils/schedule';
 import { audit } from '../lib/audit';
@@ -40,9 +42,12 @@ export const getActiveTracking = async (req: Request, res: Response) => {
     const tracking = await prisma.tracking.findFirst({
       where: { tugasId, status: 'started', tugas: { assignedTo: userId, status: 'in_progress' } },
       orderBy: { startTime: 'desc' },
-      select: { id: true, startTime: true, routePath: true, telemetryState: true, telemetryTest: true },
+      select: { id: true, startTime: true, routePath: true, routeBreaks: true, telemetryState: true, telemetryTest: true,
+        pauses: { orderBy: { pausedAt: 'asc' }, select: { pausedAt: true, resumedAt: true, reason: true } } },
     });
-    return res.json({ success: true, trackingId: tracking?.id ?? null, startTime: tracking?.startTime ?? null, routePath: tracking?.routePath ?? null, telemetryState: tracking?.telemetryState ?? null, telemetryTest: tracking?.telemetryTest ?? false });
+    // A reopened app shows the pause screen straight from these pauses.
+    const pauses = (tracking?.pauses ?? []).map(p => ({ pausedAt: p.pausedAt.toISOString(), resumedAt: p.resumedAt?.toISOString() ?? null, reason: p.reason }));
+    return res.json({ success: true, trackingId: tracking?.id ?? null, startTime: tracking?.startTime ?? null, routePath: tracking?.routePath ?? null, routeBreaks: tracking?.routeBreaks ?? null, pauses, telemetryState: tracking?.telemetryState ?? null, telemetryTest: tracking?.telemetryTest ?? false });
   } catch (error) {
     return res.status(500).json({ success: false, message: 'Internal server error' });
   }
@@ -149,6 +154,7 @@ export const startTracking = async (req: Request, res: Response) => {
           startLong: longitude,
           status: 'started',
           fotoAwal: photo.value,
+          fotoAwalSumber: photo.value ? parsePhotoSource(req.body.fotoAwalSumber) : null,
           telemetryTest: useBypass,
         },
       });
@@ -263,12 +269,9 @@ export const stopTracking = async (req: Request, res: Response) => {
       return res.status(400).json({ success: false, message: 'Foto akhir dan posisi dalam radius 500 meter dari titik akhir wajib dipenuhi, atau isi alasan mengakhiri lebih awal' });
     }
 
-    // Calculate duration in seconds
-    const durasiMs = tracking.startTime ? new Date().getTime() - new Date(tracking.startTime).getTime() : 0;
-    const durasiDetik = Math.round(durasiMs / 1000);
-
     // Accept older high-frequency sessions; bound storage while retaining both endpoints.
-    const parsedRoute = routePath === undefined || routePath === null ? null : parseRoute(routePath);
+    // Parsed uncompacted first, so the device's break indexes still point at the right points.
+    const parsedRoute = routePath === undefined || routePath === null ? null : parseRoute(routePath, Infinity);
     if (routePath !== undefined && routePath !== null && !parsedRoute) {
       return res.status(400).json({ success: false, message: 'Rute GPS tidak valid' });
     }
@@ -286,20 +289,30 @@ export const stopTracking = async (req: Request, res: Response) => {
       }
       if (finalSamples.length) await ingestBatch(tx, locked, finalSamples, Date.now());
       // Device trail lost (reload, cleared storage): fall back to what the server received.
-      const route = parsedRoute && parsedRoute.length >= 2 ? parsedRoute : await serverRoute(tx, tracking.id);
+      const { route, breaks } = parsedRoute && parsedRoute.length >= 2
+        ? compactRouteWithBreaks(parsedRoute, normalizeBreaks(req.body.routeBreaks, parsedRoute.length) ?? [])
+        : await serverRoute(tx, tracking.id);
       const routePathStr = route.length >= 2 ? JSON.stringify(route) : null;
+      // Paused time is not inspection time; a pause still open ends with the session.
+      const now = new Date();
+      const startMs = locked.startTime?.getTime() ?? null;
+      const pauses = await loadPauses(tx, tracking.id);
+      await closeOpenPause(tx, tracking.id, now);
+      const durasiDetik = startMs === null ? 0 : Math.max(0, Math.round((now.getTime() - startMs - pausedMs(pauses, startMs, now.getTime())) / 1000));
       const laporanCount = await tx.laporan.count({ where: { trackingId: tracking.id } });
       const stopped = await tx.tracking.updateMany({
         where: { id: tracking.id, status: 'started' },
         data: {
-          endTime: new Date(),
+          endTime: now,
           endLat: latitude,
           endLong: longitude,
           durasi: durasiDetik,
           status: 'stopped',
           fotoSelesai: photo.value,
+          fotoSelesaiSumber: photo.value ? parsePhotoSource(req.body.fotoSelesaiSumber) : null,
           ttdPetugas: signature?.ok ? signature.value : null,
           routePath: routePathStr,
+          ...(routePathStr && breaks.length ? { routeBreaks: breaks } : {}),
           // Only recorded when it actually mattered: an end inside the geofence is a normal stop.
           earlyStopReason: earlyStopReason && !atEnd ? earlyStopReason : null,
           approvalStatus: 'not_approved',
@@ -449,7 +462,6 @@ export const forceStopTracking = async (req: Request, res: Response) => {
       });
       if (!tracking) return null;
 
-      const route = await serverRoute(tx, trackingId);
       const lastSample = await tx.trackingSample.findFirst({
         where: { trackingId, quality: { not: 'before_start' } },
         orderBy: { capturedAt: 'desc' },
@@ -457,7 +469,12 @@ export const forceStopTracking = async (req: Request, res: Response) => {
       });
       const now = new Date();
       const endTime = lastSample && tracking.startTime && lastSample.capturedAt > tracking.startTime ? lastSample.capturedAt : now;
-      const durasi = tracking.startTime ? Math.max(0, Math.round((endTime.getTime() - tracking.startTime.getTime()) / 1000)) : 0;
+      // An open pause ends with the session (not before it began); paused time is not counted.
+      const pauses = await loadPauses(tx, trackingId);
+      await closeOpenPause(tx, trackingId, endTime);
+      const { route, breaks } = await serverRoute(tx, trackingId);
+      const durasi = tracking.startTime ? Math.max(0, Math.round((endTime.getTime() - tracking.startTime.getTime()
+        - pausedMs(pauses, tracking.startTime.getTime(), endTime.getTime())) / 1000)) : 0;
       const laporanCount = await tx.laporan.count({ where: { trackingId } });
 
       const updated = await tx.tracking.updateMany({
@@ -470,6 +487,7 @@ export const forceStopTracking = async (req: Request, res: Response) => {
           endLong: tracking.endLong ?? lastSample?.longitude ?? tracking.startLong,
           fotoSelesai: null,
           routePath: route.length >= 2 ? JSON.stringify(route) : null,
+          ...(route.length >= 2 && breaks.length ? { routeBreaks: breaks } : {}),
           approvalStatus: 'not_approved',
           safetyStatus: laporanCount > 0 ? 'tidak_aman' : 'aman',
           approvedAt: null,
@@ -536,7 +554,9 @@ export const createNearbyWarning = async (req: Request, res: Response) => {
     // Jangan saring hanya lewat positionCapturedAt: kolom itu kosong selama belum ada
     // sampel yang lolos akurasi <= 20 m, padahal sesinya masih aktif mengirim sampel.
     const candidates = await prisma.tracking.findMany({
-      where: { status: 'started', OR: [{ positionCapturedAt: { gte: new Date(now.getTime() - WARNING_POSITION_TTL_MS) } }, { updatedAt: { gte: new Date(now.getTime() - WARNING_POSITION_TTL_MS) } }], tugas: { assignedTo: { not: userId }, status: 'in_progress' } },
+      where: { status: 'started', OR: [{ positionCapturedAt: { gte: new Date(now.getTime() - WARNING_POSITION_TTL_MS) } }, { updatedAt: { gte: new Date(now.getTime() - WARNING_POSITION_TTL_MS) } }], tugas: { assignedTo: { not: userId }, status: 'in_progress' },
+        // A paused PPJ has GPS off, so their last position is stale.
+        pauses: { none: { resumedAt: null } } },
       include: { tugas: true, telemetrySamples: { orderBy: { capturedAt: 'desc' }, take: 1 } },
     });
     const recipients = selectWarningRecipients({ latitude, longitude, userId }, activeTracking.tugas,
@@ -641,7 +661,11 @@ export const getTelemetryDetail = async (req: Request, res: Response) => {
     const cursor = req.query.cursor === undefined ? 0 : Number(req.query.cursor);
     if (!Number.isSafeInteger(cursor) || cursor < 0) return res.status(400).json({success: false});
     const events = await prisma.speedEvent.findMany({where: {trackingId: tracking.id, id: {gt: cursor}}, orderBy: {id: 'asc'}, take: 51});
+    // Pauses ride along with the first page only; the GPS gaps they cover are already cut out server-side.
+    const pauses = cursor === 0
+      ? await prisma.trackingPause.findMany({where: {trackingId: tracking.id}, orderBy: {pausedAt: 'asc'}, select: {pausedAt: true, resumedAt: true, reason: true, note: true}})
+      : [];
     return res.json({success: true, summary: speedSummary(tracking.telemetryState as unknown as SpeedState, Date.now(), tracking.telemetryTest, tracking.telemetryLoss),
-      events: events.slice(0,50), nextCursor: events.length > 50 ? events[49]!.id : null});
+      events: events.slice(0,50), nextCursor: events.length > 50 ? events[49]!.id : null, pauses});
   } catch (error) { console.error('Telemetry detail error:', error); return res.status(500).json({success: false}); }
 };
